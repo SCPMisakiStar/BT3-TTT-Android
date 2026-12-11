@@ -1,11 +1,13 @@
 # TTTRecomp
 
+> **Upstream documentation copy — reference only.** This file is preserved from the original [TTTRecomp repository](https://github.com/MarquitoK/TTTRecomp). It describes the upstream Windows port and its Windows build/release workflow; those instructions do **not** describe how to build DragonLR for Android. Android-specific build instructions will be documented separately when that port is implemented.
+
 A native Windows port of **Dragon Ball Z: Tenkaichi Tag Team** (PSP, ULUS10537), made by statically recompiling the original game code into C++.
 
 TTTRecomp is not an emulator. The game's MIPS code is translated ahead of time into C++ and compiled into a regular Windows program, with a new runtime that replaces the PSP hardware: OpenGL renderer, audio, input, saves, and networking. Because the port runs as native code, it can go far beyond the original hardware: higher resolutions, 60 fps (experimental), online play, a full mod system, and a much larger roster.
 
 > [!NOTE]
-> If you find a bug, please report it in [Issues](../../issues) with your PC specs (CPU, GPU, RAM), the steps to reproduce it, and `launcher.log` from the install folder. Options marked as experimental in the settings menu may still have problems.
+> If you find a bug, please report it in [Issues](https://github.com/MarquitoK/TTTRecomp/issues) with your PC specs (CPU, GPU, RAM), the steps to reproduce it, and `launcher.log` from the install folder. Options marked as experimental in the settings menu may still have problems.
 
 > **This repository contains no game files.** You need your own legally obtained copy of the game as an ISO. The port is built on your PC from your ISO, and nothing from the game is ever distributed here.
 
@@ -37,7 +39,7 @@ Older Intel graphics (HD Graphics of 2011 and before, such as the ones in Celero
 
 ## Installing (players)
 
-1. Download **`TTTRecomp-Setup-vX.Y.Z-windows-x64.exe`** (or the `.zip` with the same name) from the [Releases](../../releases) page and run it. It is a single file: everything the port needs is inside. If Windows SmartScreen stops it, click *More info* and then *Run anyway* (the setup is not code-signed).
+1. Download **`TTTRecomp-Setup-vX.Y.Z-windows-x64.exe`** (or the `.zip` with the same name) from the [Releases](https://github.com/MarquitoK/TTTRecomp/releases) page and run it. It is a single file: everything the port needs is inside. If Windows SmartScreen stops it, click *More info* and then *Run anyway* (the setup is not code-signed).
 2. Drop your ISO onto the window, or click to browse for it. The setup checks that it is the right game and version.
 3. Choose your options: character colours (all or only the originals), install folder, and desktop shortcut. The port files, the generated C++ code, and the extracted assets all go into that install folder.
 4. Press **Build**. The first build takes a while (around 20 to 30 minutes, depending on your PC). Your ISO is only read and is never changed.
@@ -123,7 +125,7 @@ TTTRecomp is a fan project. It is not affiliated with, endorsed by, or sponsored
 
 ## License
 
-The TTTRecomp source code is released under the **GNU General Public License v3.0**. See [LICENSE](LICENSE).
+The TTTRecomp source code is released under the **GNU General Public License v3.0**. See [LICENSE-TTTRecomp](LICENSE-TTTRecomp).
 
 Third-party components keep their own licenses:
 
