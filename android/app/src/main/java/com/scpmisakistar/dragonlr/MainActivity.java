@@ -393,7 +393,7 @@ public final class MainActivity extends Activity {
             super.onDraw(canvas);
             float r = Math.min(getWidth(), getHeight()) * 0.055f;
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x553FFFFFF);
+            paint.setColor(0x55FFFFFF);
             circle(canvas,getWidth()*0.19f,getHeight()*0.72f,r*1.35f);
             circle(canvas,getWidth()*0.81f,getHeight()*0.69f,r*1.35f);
             circle(canvas,getWidth()*0.72f,getHeight()*0.59f,r);
