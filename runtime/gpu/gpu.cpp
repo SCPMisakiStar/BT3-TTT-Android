@@ -23,6 +23,16 @@
 #include <memory>
 #include <set>
 
+static inline void psp_cpu_relax() {
+#if defined(__aarch64__) || defined(__arm__)
+    __asm__ __volatile__("yield" ::: "memory");
+#elif defined(__x86_64__) || defined(__i386__)
+    __asm__ __volatile__("pause" ::: "memory");
+#else
+    std::this_thread::yield();
+#endif
+}
+
 // Software GE executor. Direct mode (sprites, triangles, points) and 3D mode:
 // bone skinning, world/view/projection matrices, diffuse lighting, near clipping,
 // 16-bit z-buffer, culling and perspective texturing. Writes to guest VRAM.
@@ -4387,7 +4397,7 @@ static void gv_worker() {
                 P->sleepers++;
                 P->cv.wait(lk, [&] { return P->gen.load() != seen; });
                 P->sleepers--;
-            } else _mm_pause();
+            } else psp_cpu_relax();
         }
         seen = g;
         int c;
