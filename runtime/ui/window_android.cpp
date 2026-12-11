@@ -34,6 +34,7 @@ EGLContext context = EGL_NO_CONTEXT;
 GLuint triangle_program = 0, texture_program = 0;
 GLuint triangle_vao = 0, triangle_vbo = 0;
 GLuint texture_vao = 0, texture_vbo = 0, canvas_texture = 0;
+int canvas_texture_width = 0, canvas_texture_height = 0;
 std::vector<uint32_t> rgba_canvas;
 GLuint external_texture = 0;
 int view_width = 0, view_height = 0;
@@ -255,13 +256,14 @@ void psp_window_paint(){
     glViewport(0,0,view_width,view_height);
     glClearColor(0.035f,0.045f,0.075f,1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
-    const bool has_game_frame=frame_ready.load(std::memory_order_relaxed);
+    const bool has_game_frame=frame_ready.exchange(false,std::memory_order_acq_rel);
     GLuint image_texture=external_texture;
     if(has_game_frame && canvas_texture){
         const int width=psp_window_canvas_width();
         const int height=psp_window_canvas_height();
         const uint32_t* source=psp_window_pixels();
         if(source && width>0 && height>0){
+            const bool size_changed = width!=canvas_texture_width || height!=canvas_texture_height;
             rgba_canvas.resize(static_cast<size_t>(width)*height);
             for(size_t i=0;i<rgba_canvas.size();i++){
                 const uint32_t p=source[i];
@@ -269,7 +271,12 @@ void psp_window_paint(){
             }
             glBindTexture(GL_TEXTURE_2D,canvas_texture);
             glPixelStorei(GL_UNPACK_ALIGNMENT,4);
-            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,rgba_canvas.data());
+            if(size_changed){
+                glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+                canvas_texture_width=width;
+                canvas_texture_height=height;
+            }
+            glTexSubImage2D(GL_TEXTURE_2D,0,0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,rgba_canvas.data());
             image_texture=canvas_texture;
         }
     }
@@ -288,10 +295,9 @@ void psp_window_paint(){
     glBindVertexArray(0);
     if(eglSwapBuffers(display,surface)!=EGL_TRUE)
         __android_log_print(ANDROID_LOG_WARN,LOG_TAG,"eglSwapBuffers: 0x%x",eglGetError());
-    frame_ready.store(false,std::memory_order_relaxed);
-}
-void psp_window_frame_ready(){frame_ready.store(true,std::memory_order_relaxed);}
-bool psp_window_hook_due(){return frame_ready.load(std::memory_order_relaxed);}
+    }
+void psp_window_frame_ready(){frame_ready.store(true,std::memory_order_release);}
+bool psp_window_hook_due(){return frame_ready.load(std::memory_order_acquire);}
 void psp_window_texture(unsigned texture,int,int,int,int,void*){external_texture=texture;}
 double psp_window_present_gpu(bool){return -1.0;}
 void psp_window_texture_dual(unsigned){}
