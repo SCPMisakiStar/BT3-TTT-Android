@@ -301,7 +301,8 @@ public final class MainActivity extends Activity {
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.isFromSource(InputDevice.SOURCE_GAMEPAD) ||
-                event.isFromSource(InputDevice.SOURCE_JOYSTICK)) {
+                event.isFromSource(InputDevice.SOURCE_JOYSTICK) ||
+                event.isFromSource(InputDevice.SOURCE_DPAD)) {
             int mask = gamepadButtonMask(event.getKeyCode());
             if (mask != 0) {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) gamepadButtons |= mask;
