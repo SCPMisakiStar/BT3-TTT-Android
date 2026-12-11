@@ -8232,6 +8232,7 @@ bool psp_gpu_to_window(uint32_t dir, int width, int fmt) {
             // the window expects BGRA; the PSP framebuffer is RGBA
             px[(size_t)y * aw + x] = ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF) | 0xFF000000u;
         }
+    psp_window_frame_ready();
     return true;
 }
 

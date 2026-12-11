@@ -1476,6 +1476,8 @@ double psp_window_clock() {
 bool psp_window_open() { return abierta; }
 
 uint32_t* psp_window_pixels() { return pixeles; }
+int psp_window_canvas_width() { return lien_w; }
+int psp_window_canvas_height() { return lien_h; }
 
 uint32_t* psp_window_canvas(int w, int h) {
     if (w != lien_w || h != lien_h) {
