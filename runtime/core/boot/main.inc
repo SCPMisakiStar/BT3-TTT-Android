@@ -258,5 +258,9 @@ int main(int argc, char** argv) {
 
     if (!report_done.exchange(true)) report();
     fflush(stdout);
+#ifdef __ANDROID__
+    return 0;
+#else
     _Exit(0);
+#endif
 }

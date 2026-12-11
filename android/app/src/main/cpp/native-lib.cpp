@@ -19,6 +19,7 @@ void psp_android_shutdown();
 #ifdef DRAGONLR_RUNTIME_AVAILABLE
 int psp_runtime_main(int argc, char** argv);
 void psp_request_stop();
+void psp_request_start();
 #endif
 
 namespace {
@@ -76,6 +77,9 @@ Java_com_scpmisakistar_dragonlr_MainActivity_nativeStartEngine(JNIEnv*, jclass) 
     std::lock_guard<std::mutex> lock(engine_mutex);
     if (engine_thread.joinable()) return;
     stop_requested.store(false, std::memory_order_relaxed);
+#ifdef DRAGONLR_RUNTIME_AVAILABLE
+    psp_request_start();
+#endif
     engine_thread = std::thread(engine_loop);
 }
 

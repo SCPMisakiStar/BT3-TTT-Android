@@ -55,6 +55,7 @@ static void (*sched_hook)() = nullptr;
 void psp_scheduler_hook(void (*fn)()) { sched_hook = fn; }
 static volatile bool stop_requested = false;
 void psp_request_stop() { stop_requested = true; }
+void psp_request_start() { stop_requested = false; }
 
 uint64_t psp_time_us() { return t_virtual; }
 void psp_gp(uint32_t gp) { gp_global = gp; }
