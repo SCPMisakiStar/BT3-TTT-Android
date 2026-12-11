@@ -2,6 +2,10 @@ package com.scpmisakistar.dragonlr;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -19,11 +23,16 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.util.Log;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -32,6 +41,10 @@ public final class MainActivity extends Activity {
 
     private SurfaceView surfaceView;
     private TextView rendererStatus;
+    private LinearLayout importPanel;
+    private final ExecutorService importExecutor = Executors.newSingleThreadExecutor();
+    private static final int REQUEST_GAME_FOLDER = 1001;
+    private static final int REQUEST_ASSETS_FOLDER = 1002;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean surfaceReady;
     private int gamepadButtons;
@@ -91,7 +104,24 @@ public final class MainActivity extends Activity {
                 Gravity.TOP | Gravity.START);
         status.setMargins(dp(12), dp(12), dp(12), 0);
         root.addView(rendererStatus, status);
+
+        importPanel = new LinearLayout(this);
+        importPanel.setOrientation(LinearLayout.HORIZONTAL);
+        Button importGame = new Button(this);
+        importGame.setText("Importar game/");
+        importGame.setOnClickListener(view -> chooseImportFolder(REQUEST_GAME_FOLDER));
+        Button importAssets = new Button(this);
+        importAssets.setText("Importar assets/");
+        importAssets.setOnClickListener(view -> chooseImportFolder(REQUEST_ASSETS_FOLDER));
+        importPanel.addView(importGame);
+        importPanel.addView(importAssets);
+        FrameLayout.LayoutParams importParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        root.addView(importPanel, importParams);
+
         setContentView(root);
+        updateImportPanelVisibility();
     }
 
     private void copyBundledSupportAssets() {
@@ -131,10 +161,135 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void updateImportPanelVisibility() {
+        if (importPanel != null)
+            importPanel.setVisibility(hasRequiredGameData() ? View.GONE : View.VISIBLE);
+    }
+
+    private boolean hasRequiredGameData() {
+        File root = new File(getFilesDir(), "DragonLR");
+        return new File(root, "game/EBOOT.OLD").isFile() &&
+                new File(root, "assets/Packfile").isDirectory();
+    }
+
+    private void chooseImportFolder(int requestCode) {
+        nativeStopEngine();
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, requestCode);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        if (requestCode != REQUEST_GAME_FOLDER && requestCode != REQUEST_ASSETS_FOLDER) return;
+
+        Uri treeUri = data.getData();
+        try {
+            getContentResolver().takePersistableUriPermission(
+                    treeUri, data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException ignored) {
+            // Some document providers grant a temporary read permission only.
+        }
+
+        final boolean importingGame = requestCode == REQUEST_GAME_FOLDER;
+        final File appRoot = new File(getFilesDir(), "DragonLR");
+        final File destination = new File(appRoot, importingGame ? "game" : "assets");
+        rendererStatus.setText(importingGame
+                ? "Copiando game/ al almacenamiento privado…"
+                : "Copiando assets/ al almacenamiento privado…");
+
+        importExecutor.execute(() -> {
+            try {
+                importDocumentTree(treeUri, destination);
+                runOnUiThread(() -> {
+                    updateImportPanelVisibility();
+                    if (hasRequiredGameData() && surfaceReady) {
+                        rendererStatus.setText("Datos listos. Iniciando DragonLR…");
+                        nativeStartEngine();
+                    } else {
+                        rendererStatus.setText("Carpeta importada. Falta importar la otra carpeta.");
+                    }
+                });
+            } catch (IOException error) {
+                Log.e("DragonLR", "Error importando datos del juego", error);
+                runOnUiThread(() -> {
+                    rendererStatus.setText("No se pudo importar la carpeta seleccionada.");
+                    Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void importDocumentTree(Uri treeUri, File destination) throws IOException {
+        File parent = destination.getParentFile();
+        if (parent == null) throw new IOException("Destino de importación no válido");
+        if (!parent.exists() && !parent.mkdirs()) throw new IOException("No se pudo crear " + parent);
+        File temporary = new File(parent, destination.getName() + ".importing");
+        deleteRecursively(temporary);
+        if (!temporary.mkdirs()) throw new IOException("No se pudo crear " + temporary);
+
+        String rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri);
+        copyDocumentChildren(treeUri, rootDocumentId, temporary);
+        deleteRecursively(destination);
+        if (!temporary.renameTo(destination))
+            throw new IOException("No se pudo finalizar la importación de " + destination.getName());
+    }
+
+    private void copyDocumentChildren(Uri treeUri, String parentId, File destination) throws IOException {
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId);
+        String[] columns = {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+        };
+        try (Cursor cursor = getContentResolver().query(childrenUri, columns, null, null, null)) {
+            if (cursor == null) throw new IOException("El proveedor no pudo listar la carpeta");
+            while (cursor.moveToNext()) {
+                String documentId = cursor.getString(0);
+                String name = cursor.getString(1);
+                String mime = cursor.getString(2);
+                if (name == null || name.isEmpty() || !new File(name).getName().equals(name) ||
+                        name.equals(".") || name.equals("..")) continue;
+
+                File child = new File(destination, name);
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    if (!child.mkdirs() && !child.isDirectory())
+                        throw new IOException("No se pudo crear " + child);
+                    copyDocumentChildren(treeUri, documentId, child);
+                } else {
+                    Uri documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId);
+                    copyDocumentFile(documentUri, child);
+                }
+            }
+        }
+    }
+
+    private void copyDocumentFile(Uri source, File destination) throws IOException {
+        try (InputStream input = getContentResolver().openInputStream(source);
+             FileOutputStream output = new FileOutputStream(destination)) {
+            if (input == null) throw new IOException("No se pudo abrir " + source);
+            byte[] buffer = new byte[64 * 1024];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+        }
+    }
+
+    private void deleteRecursively(File file) {
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) for (File child : children) deleteRecursively(child);
+        }
+        if (file.exists()) file.delete();
+    }
+
     private void refreshRendererInfo() {
         handler.postDelayed(() -> {
-            if (surfaceReady && rendererStatus != null)
-                rendererStatus.setText(nativeGetRendererInfo());
+            if (surfaceReady && rendererStatus != null) {
+                if (!hasRequiredGameData()) rendererStatus.setText("Importa las carpetas game/ y assets/ preparadas en PC.");
+                else rendererStatus.setText(nativeGetRendererInfo());
+            }
         }, 500);
     }
 
@@ -201,7 +356,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        nativeStopPlatformDemo();
+        nativeStopEngine();
+        importExecutor.shutdownNow();
         super.onDestroy();
     }
 
