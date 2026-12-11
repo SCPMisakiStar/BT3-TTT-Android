@@ -4,7 +4,7 @@ Este directorio contiene el proyecto Android separado de las herramientas de PC 
 
 ## Estado actual
 
-**Etapa 2 — backend Android y enlace condicional del runtime generado.**
+**Etapa 2 — backend Android, enlace condicional del runtime e importación de datos.**
 
 En la primera ejecución, la aplicación copia los recursos de soporte versionados de games/ttt a su almacenamiento privado. Después crea una SurfaceView, entrega su ANativeWindow a C++ mediante JNI y crea un contexto EGL OpenGL ES 3.0 en un hilo nativo. La capa de ventana presenta una figura de prueba y ya tiene una ruta para subir a GLES el framebuffer RGBA convertido desde el lienzo CPU de PSP. El punto de entrega se marca al final de psp_gpu_to_window() en runtime/gpu/gpu.cpp. También incluye un puente táctil y un puente de mandos Android: botones estándar, cruceta y ejes del stick se traducen al estado de botones/analógico PSP.
 

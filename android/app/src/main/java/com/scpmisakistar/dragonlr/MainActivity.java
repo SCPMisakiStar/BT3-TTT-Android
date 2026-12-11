@@ -208,6 +208,7 @@ public final class MainActivity extends Activity {
                     if (hasRequiredGameData() && surfaceReady) {
                         rendererStatus.setText("Datos listos. Iniciando DragonLR…");
                         nativeStartEngine();
+                        refreshRendererInfo();
                     } else {
                         rendererStatus.setText("Carpeta importada. Falta importar la otra carpeta.");
                     }
