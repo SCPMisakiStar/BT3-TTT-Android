@@ -3,7 +3,7 @@ plugins {
 }
 
 def dragonlrRepoRoot = rootProject.projectDir.parentFile
-def dragonlrSupportAssets = layout.buildDirectory.dir("generated/dragonlrSupportAssets")
+def dragonlrSupportAssets = new File(buildDir, "generated/dragonlrSupportAssets") // a plain File: AGP 9 refuses Provider instances in the source-set API
 
 android {
     sourceSets {
@@ -58,7 +58,7 @@ android {
 
 tasks.register("copyDragonLRSupportAssets", Copy) {
     from(new File(dragonlrRepoRoot, "games/ttt"))
-    into(new File(dragonlrSupportAssets.get().asFile, "games/ttt"))
+    into(new File(dragonlrSupportAssets, "games/ttt"))
 }
 
 tasks.named("preBuild").configure {
