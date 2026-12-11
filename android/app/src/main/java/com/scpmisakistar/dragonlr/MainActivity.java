@@ -182,8 +182,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         if (requestCode != REQUEST_GAME_FOLDER && requestCode != REQUEST_ASSETS_FOLDER) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            if (surfaceReady && hasRequiredGameData()) nativeStartEngine();
+            return;
+        }
 
         Uri treeUri = data.getData();
         try {
@@ -218,6 +221,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     rendererStatus.setText("No se pudo importar la carpeta seleccionada.");
                     Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show();
+                    if (surfaceReady && hasRequiredGameData()) nativeStartEngine();
                 });
             }
         });
@@ -354,6 +358,15 @@ public final class MainActivity extends Activity {
 
     private void sendGamepadState() {
         nativeSetGamepadState(gamepadButtons | gamepadAxisButtons, gamepadX, gamepadY);
+    }
+
+    @Override protected void onPause() {
+        gamepadButtons = 0;
+        gamepadAxisButtons = 0;
+        gamepadX = 128;
+        gamepadY = 128;
+        sendGamepadState();
+        super.onPause();
     }
 
     @Override protected void onDestroy() {
