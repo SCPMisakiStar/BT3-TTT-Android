@@ -39,8 +39,8 @@ std::vector<uint32_t> rgba_canvas;
 GLuint external_texture = 0;
 int view_width = 0, view_height = 0;
 std::string renderer_info = "DragonLR · esperando superficie Android";
-std::atomic<uint32_t> touch_buttons{0};
-std::atomic<int> touch_x{128}, touch_y{128};
+std::atomic<uint32_t> touch_buttons{0}, gamepad_buttons{0};
+std::atomic<int> touch_x{128}, touch_y{128}, gamepad_x{128}, gamepad_y{128};
 std::atomic<bool> frame_ready{false};
 const auto clock_origin = std::chrono::steady_clock::now();
 
@@ -221,6 +221,12 @@ Java_com_scpmisakistar_dragonlr_MainActivity_nativeSetTouchState(JNIEnv*,jclass,
     touch_x.store(x,std::memory_order_relaxed);
     touch_y.store(y,std::memory_order_relaxed);
 }
+extern "C" JNIEXPORT void JNICALL
+Java_com_scpmisakistar_dragonlr_MainActivity_nativeSetGamepadState(JNIEnv*,jclass,jint buttons,jint x,jint y) {
+    gamepad_buttons.store(static_cast<uint32_t>(buttons),std::memory_order_relaxed);
+    gamepad_x.store(x,std::memory_order_relaxed);
+    gamepad_y.store(y,std::memory_order_relaxed);
+}
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_scpmisakistar_dragonlr_MainActivity_nativeGetRendererInfo(JNIEnv* env,jclass) {
     std::lock_guard<std::mutex> lock(info_mutex);
@@ -313,14 +319,20 @@ void psp_window_repeat(int){}
 void psp_window_target(int* w,int* h){if(w)*w=view_width>0?view_width:480;if(h)*h=view_height>0?view_height:272;}
 double psp_window_fps(){return 0.0;}
 double psp_window_aspect(){return view_height>0?static_cast<double>(view_width)/view_height:480.0/272.0;}
-uint32_t psp_window_buttons(){return touch_buttons.load(std::memory_order_relaxed);}
+uint32_t psp_window_buttons(){return touch_buttons.load(std::memory_order_relaxed)|gamepad_buttons.load(std::memory_order_relaxed);}
 void psp_window_sample(){}
 void psp_window_lat(int,int){}
 int psp_window_language(){return 1;}
 void psp_window_busy(int,int,int){}
 void psp_window_rumble(float,float,int){}
 void psp_window_rumble_set(int,float,float,int){}
-void psp_window_stick(uint8_t* x,uint8_t* y){if(x)*x=static_cast<uint8_t>(touch_x.load());if(y)*y=static_cast<uint8_t>(touch_y.load());}
+void psp_window_stick(uint8_t* x,uint8_t* y){
+    const int gx=gamepad_x.load(std::memory_order_relaxed);
+    const int gy=gamepad_y.load(std::memory_order_relaxed);
+    const bool gamepad_moving=(gx<120||gx>136||gy<120||gy>136);
+    if(x)*x=static_cast<uint8_t>(gamepad_moving?gx:touch_x.load(std::memory_order_relaxed));
+    if(y)*y=static_cast<uint8_t>(gamepad_moving?gy:touch_y.load(std::memory_order_relaxed));
+}
 int psp_input_local(int,uint32_t*,uint8_t*,uint8_t*){return 1;}
 bool psp_window_report_requested(){return false;}
 bool psp_window_capture_requested(){return false;}

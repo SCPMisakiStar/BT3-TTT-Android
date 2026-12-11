@@ -10,6 +10,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -26,9 +28,14 @@ public final class MainActivity extends Activity {
     private TextView rendererStatus;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean surfaceReady;
+    private int gamepadButtons;
+    private int gamepadAxisButtons;
+    private int gamepadX = 128;
+    private int gamepadY = 128;
 
     private static native void nativeSetSurface(android.view.Surface surface);
     private static native void nativeSetTouchState(int buttons, int stickX, int stickY);
+    private static native void nativeSetGamepadState(int buttons, int stickX, int stickY);
     private static native void nativeStartPlatformDemo();
     private static native void nativeStopPlatformDemo();
     private static native String nativeGetRendererInfo();
@@ -83,6 +90,68 @@ public final class MainActivity extends Activity {
             if (surfaceReady && rendererStatus != null)
                 rendererStatus.setText(nativeGetRendererInfo());
         }, 500);
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.isFromSource(InputDevice.SOURCE_GAMEPAD) ||
+                event.isFromSource(InputDevice.SOURCE_JOYSTICK)) {
+            int mask = gamepadButtonMask(event.getKeyCode());
+            if (mask != 0) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) gamepadButtons |= mask;
+                else if (event.getAction() == KeyEvent.ACTION_UP) gamepadButtons &= ~mask;
+                else return super.dispatchKeyEvent(event);
+                sendGamepadState();
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean onGenericMotionEvent(MotionEvent event) {
+        if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) &&
+                event.getAction() == MotionEvent.ACTION_MOVE) {
+            float x = event.getAxisValue(MotionEvent.AXIS_X);
+            float y = event.getAxisValue(MotionEvent.AXIS_Y);
+            float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+            float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            gamepadX = axisToByte(x);
+            gamepadY = axisToByte(y);
+            gamepadAxisButtons = 0;
+            if (hatX < -0.5f) gamepadAxisButtons |= 0x0080;
+            if (hatX > 0.5f) gamepadAxisButtons |= 0x0020;
+            if (hatY < -0.5f) gamepadAxisButtons |= 0x0010;
+            if (hatY > 0.5f) gamepadAxisButtons |= 0x0040;
+            sendGamepadState();
+            return true;
+        }
+        return super.onGenericMotionEvent(event);
+    }
+
+    private int gamepadButtonMask(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BUTTON_A: return 0x4000;
+            case KeyEvent.KEYCODE_BUTTON_B: return 0x2000;
+            case KeyEvent.KEYCODE_BUTTON_X: return 0x8000;
+            case KeyEvent.KEYCODE_BUTTON_Y: return 0x1000;
+            case KeyEvent.KEYCODE_BUTTON_L1: return 0x0100;
+            case KeyEvent.KEYCODE_BUTTON_R1: return 0x0200;
+            case KeyEvent.KEYCODE_BUTTON_START: return 0x0008;
+            case KeyEvent.KEYCODE_BUTTON_SELECT: return 0x0001;
+            case KeyEvent.KEYCODE_DPAD_UP: return 0x0010;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return 0x0020;
+            case KeyEvent.KEYCODE_DPAD_DOWN: return 0x0040;
+            case KeyEvent.KEYCODE_DPAD_LEFT: return 0x0080;
+            default: return 0;
+        }
+    }
+
+    private int axisToByte(float value) {
+        float clamped = Math.max(-1.0f, Math.min(1.0f, value));
+        return Math.max(0, Math.min(255, 128 + Math.round(clamped * 127.0f)));
+    }
+
+    private void sendGamepadState() {
+        nativeSetGamepadState(gamepadButtons | gamepadAxisButtons, gamepadX, gamepadY);
     }
 
     @Override protected void onDestroy() {
