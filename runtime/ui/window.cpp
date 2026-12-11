@@ -10,14 +10,14 @@
 #include <string>
 
 // Ventana nativa y teclado. En Windows usa Win32 directo, sin dependencias que instalar.
-// En cualquier otro sistema queda como funciones vacias para que el modo sin ventana siga compilando.
+// Android implementa su propia superficie EGL en window_android.cpp; los demas sistemas conservan stubs.
 
 static std::vector<uint32_t> lienzo((size_t)480 * 272);
 static int lien_w = 480, lien_h = 272;
 static uint32_t* pixeles = lienzo.data();
 static int escala = 2;
 int psp_scale_refine(const char* vendor, const char* renderer);
-bool abierta = false;
+std::atomic<bool> abierta{false};
 
 #ifdef _WIN32
 extern "C" __declspec(dllimport) unsigned __stdcall timeBeginPeriod(unsigned);

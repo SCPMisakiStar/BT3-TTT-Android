@@ -19,7 +19,7 @@
 #define EGL_OPENGL_ES3_BIT 0x0040
 #endif
 
-extern bool abierta;
+extern std::atomic<bool> abierta;
 
 namespace {
 constexpr char LOG_TAG[] = "DragonLR";
@@ -171,18 +171,21 @@ bool create_egl(ANativeWindow* window) {
 }
 
 void destroy_egl() {
+    // Release GL objects while this thread still owns the EGL context.
+    if(display!=EGL_NO_DISPLAY && context!=EGL_NO_CONTEXT && eglGetCurrentContext()==context){
+        if(triangle_vbo) glDeleteBuffers(1,&triangle_vbo);
+        if(texture_vbo) glDeleteBuffers(1,&texture_vbo);
+        if(triangle_vao) glDeleteVertexArrays(1,&triangle_vao);
+        if(texture_vao) glDeleteVertexArrays(1,&texture_vao);
+        if(triangle_program) glDeleteProgram(triangle_program);
+        if(texture_program) glDeleteProgram(texture_program);
+    }
     if(display!=EGL_NO_DISPLAY){
         eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
         if(surface!=EGL_NO_SURFACE) eglDestroySurface(display,surface);
         if(context!=EGL_NO_CONTEXT) eglDestroyContext(display,context);
         eglTerminate(display);
     }
-    if(triangle_vbo) glDeleteBuffers(1,&triangle_vbo);
-    if(texture_vbo) glDeleteBuffers(1,&texture_vbo);
-    if(triangle_vao) glDeleteVertexArrays(1,&triangle_vao);
-    if(texture_vao) glDeleteVertexArrays(1,&texture_vao);
-    if(triangle_program) glDeleteProgram(triangle_program);
-    if(texture_program) glDeleteProgram(texture_program);
     display=EGL_NO_DISPLAY; surface=EGL_NO_SURFACE; context=EGL_NO_CONTEXT;
     triangle_vbo=texture_vbo=triangle_vao=texture_vao=0;
     triangle_program=texture_program=0;
