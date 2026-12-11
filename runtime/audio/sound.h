@@ -9,6 +9,10 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <mmsystem.h>
+#elif defined(__ANDROID__)
+#include <aaudio/AAudio.h>
+#include <atomic>
+#include <vector>
 #endif
 
 // Sound: sceSas mixer (ADPCM VAG, PCM, noise, ADSR envelopes) and waveOut output.
@@ -53,7 +57,19 @@ static void snd_cfg() {
 
 // ---------------- device ----------------
 
-static long long snd_sent_blocks = 0, snd_overflows = 0, snd_starved = 0;
+static long long snd_sent_blocks = 0, snd_overflows = 0;
+#ifdef __ANDROID__
+static std::atomic<long long> snd_starved{0};
+#else
+static long long snd_starved = 0;
+#endif
+static long long snd_starved_count() {
+#ifdef __ANDROID__
+    return snd_starved.load(std::memory_order_relaxed);
+#else
+    return snd_starved;
+#endif
+}
 
 #ifdef _WIN32
 static HWAVEOUT snd_dev = nullptr;
@@ -121,6 +137,125 @@ static int snd_send(const int16_t* pcm) {
         }
     }
     return 0;
+}
+#elif defined(__ANDROID__)
+static AAudioStream* snd_dev = nullptr;
+static std::vector<int16_t> snd_out_queue;
+static std::atomic<uint64_t> snd_write_frames{0}, snd_read_frames{0};
+static std::atomic<uint64_t> snd_played_frames{0};
+static uint64_t snd_queue_capacity = 0;
+
+static int snd_pending() {
+    const uint64_t written = snd_write_frames.load(std::memory_order_acquire);
+    const uint64_t read = snd_read_frames.load(std::memory_order_acquire);
+    const uint64_t queued = written - read;
+    return static_cast<int>((queued + static_cast<uint64_t>(snd_block) - 1) / static_cast<uint64_t>(snd_block));
+}
+
+static long long snd_played() {
+    return static_cast<long long>(snd_played_frames.load(std::memory_order_relaxed));
+}
+
+static aaudio_data_callback_result_t snd_audio_callback(
+        AAudioStream*, void*, void* audio_data, int32_t num_frames) {
+    int16_t* output = static_cast<int16_t*>(audio_data);
+    const size_t sample_count = static_cast<size_t>(num_frames) * 2;
+    memset(output, 0, sample_count * sizeof(int16_t));
+
+    const uint64_t read = snd_read_frames.load(std::memory_order_relaxed);
+    const uint64_t written = snd_write_frames.load(std::memory_order_acquire);
+    const uint64_t available = std::min<uint64_t>(static_cast<uint64_t>(num_frames), written - read);
+
+    for (uint64_t i = 0; i < available; i++) {
+        const uint64_t slot = ((read + i) % snd_queue_capacity) * 2;
+        output[i * 2] = snd_out_queue[static_cast<size_t>(slot)];
+        output[i * 2 + 1] = snd_out_queue[static_cast<size_t>(slot + 1)];
+    }
+
+    snd_read_frames.store(read + available, std::memory_order_release);
+    snd_played_frames.fetch_add(available, std::memory_order_relaxed);
+    if (available < static_cast<uint64_t>(num_frames))
+        snd_starved.fetch_add(1, std::memory_order_relaxed);
+    return AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
+
+static int snd_open() {
+    if (snd_dev) return 1;
+
+    snd_queue_capacity = static_cast<uint64_t>(SND_NBUF) * static_cast<uint64_t>(snd_block);
+    snd_out_queue.assign(static_cast<size_t>(snd_queue_capacity) * 2, 0);
+    snd_write_frames.store(0, std::memory_order_relaxed);
+    snd_read_frames.store(0, std::memory_order_relaxed);
+    snd_played_frames.store(0, std::memory_order_relaxed);
+    snd_starved.store(0, std::memory_order_relaxed);
+
+    AAudioStreamBuilder* builder = nullptr;
+    aaudio_result_t result = AAudio_createStreamBuilder(&builder);
+    if (result != AAUDIO_OK || !builder) {
+        snd_enabled = 0;
+        printf("sound: no se pudo crear AAudio (%d), audio desactivado\\n", result);
+        fflush(stdout);
+        return 0;
+    }
+
+    AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
+    AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_I16);
+    AAudioStreamBuilder_setChannelCount(builder, 2);
+    AAudioStreamBuilder_setSampleRate(builder, snd_rate);
+    AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+    AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
+    AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_SONIFICATION);
+    AAudioStreamBuilder_setDataCallback(builder, snd_audio_callback, nullptr);
+
+    result = AAudioStreamBuilder_openStream(builder, &snd_dev);
+    AAudioStreamBuilder_delete(builder);
+    if (result != AAUDIO_OK || !snd_dev) {
+        snd_dev = nullptr;
+        snd_enabled = 0;
+        printf("sound: AAudio no abre a %d Hz (%d), audio desactivado\\n", snd_rate, result);
+        fflush(stdout);
+        return 0;
+    }
+
+    result = AAudioStream_requestStart(snd_dev);
+    if (result != AAUDIO_OK) {
+        AAudioStream_close(snd_dev);
+        snd_dev = nullptr;
+        snd_enabled = 0;
+        printf("sound: no se pudo iniciar AAudio (%d), audio desactivado\\n", result);
+        fflush(stdout);
+        return 0;
+    }
+
+    printf("sound: AAudio abierto a %d Hz, bloque %d muestras, cola %d\\n", snd_rate, snd_block, snd_queue);
+    fflush(stdout);
+    return 1;
+}
+
+static int snd_send(const int16_t* pcm) {
+    if (!snd_dev || !snd_queue_capacity) return 0;
+    const uint64_t written = snd_write_frames.load(std::memory_order_relaxed);
+    const uint64_t read = snd_read_frames.load(std::memory_order_acquire);
+    if (written - read + static_cast<uint64_t>(snd_block) > snd_queue_capacity) return 0;
+
+    for (int i = 0; i < snd_block; i++) {
+        const uint64_t slot = ((written + static_cast<uint64_t>(i)) % snd_queue_capacity) * 2;
+        snd_out_queue[static_cast<size_t>(slot)] = pcm[i * 2];
+        snd_out_queue[static_cast<size_t>(slot + 1)] = pcm[i * 2 + 1];
+    }
+    snd_write_frames.store(written + static_cast<uint64_t>(snd_block), std::memory_order_release);
+    return 1;
+}
+
+static void snd_close() {
+    if (snd_dev) {
+        AAudioStream_requestStop(snd_dev);
+        AAudioStream_close(snd_dev);
+        snd_dev = nullptr;
+    }
+    snd_out_queue.clear();
+    snd_queue_capacity = 0;
 }
 #else
 static int snd_pending() { return 0; }
@@ -1099,13 +1234,16 @@ static bool snd_hle(Ctx& c, const char* n, uint32_t* out) {
 
 static void snd_report() {
     if (!snd_cfg_done) return;
+#ifdef __ANDROID__
+    snd_close();
+#endif
     for (int i = 0; i < ATRAC_N; i++) if (atrac[i].f) { fflush(atrac[i].f); fclose(atrac[i].f); atrac[i].f = nullptr; }
     for (int i = 0; i < ATRAC_N; i++) if (atrac[i].used || atrac[i].cuadros)
         printf("atrac: id %d codec 0x%04X %d->%d canales %d bytes, %lld cuadros, %d errores, %lld volcados\n", i, atrac[i].codec,
                atrac[i].ch_in, atrac[i].ch_out, atrac[i].bytes, atrac[i].cuadros, atrac[i].errors, atrac[i].dumped);
     printf("\nsonido: %lld bloques enviados (%d muestras), %lld llamadas al mezclador sas,"
            " %lld desbordes, %lld vacios, atraso final %lld muestras\n",
-           snd_sent_blocks, snd_block, sas_calls, snd_overflows, snd_starved, snd_lag());
+           snd_sent_blocks, snd_block, sas_calls, snd_overflows, snd_starved_count(), snd_lag());
     for (int i = 0; i < 4; i++) {
         if (!sas_n[i].used) continue;
         int act = 0;
