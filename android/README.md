@@ -33,8 +33,8 @@ La implementación Android está en runtime/ui/window_android.cpp. La implementa
 
 1. Integrar las fuentes generadas por el recompilador TTT en CMake sin incluir ISOs ni datos protegidos.
 2. Adaptar el renderizador GE: OpenGL 3.3 de escritorio no equivale a GLES 3.0.
-3. Conectar completamente el puente táctil y añadir mandos Android al sistema de acciones del runtime.
-4. Implementar audio Android y vibración.
+3. Conectar completamente el puente táctil y de mandos al sistema de acciones del runtime.
+4. Integrar el backend AAudio de runtime/audio/sound.h en el target nativo y añadir vibración.
 5. Adaptar ciclo de vida, almacenamiento y carga de datos.
 6. Compilar y probar en dispositivos ARM64 reales.
 

@@ -17,10 +17,12 @@ find_library(android_log log REQUIRED)
 find_library(android_native android REQUIRED)
 find_library(android_egl EGL REQUIRED)
 find_library(android_gles GLESv3 REQUIRED)
+find_library(android_aaudio aaudio REQUIRED)
 
 target_link_libraries(dragonlr_android PRIVATE
     ${android_native}
     ${android_egl}
     ${android_gles}
+    ${android_aaudio}
     ${android_log}
 )

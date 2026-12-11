@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <algorithm>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -15,7 +16,7 @@
 #include <vector>
 #endif
 
-// Sound: sceSas mixer (ADPCM VAG, PCM, noise, ADSR envelopes) and waveOut output.
+// Sound: sceSas mixer (ADPCM VAG, PCM, noise, ADSR envelopes); waveOut on Windows and AAudio on Android.
 // sceAtrac decodes with the ATRAC3 port in atrac3.h.
 
 #define SAS_VOICES 32
