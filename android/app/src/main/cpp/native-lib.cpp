@@ -36,7 +36,25 @@ void engine_loop() {
         return;
     }
 
-    const std::string run_dir = app_files_dir + "/DragonLR/generated/src";
+    const std::string app_root = app_files_dir + "/DragonLR";
+    const std::string game_dir = app_root + "/game";
+    const std::string assets_dir = app_root + "/assets";
+    const bool data_ready =
+            std::filesystem::is_regular_file(game_dir + "/EBOOT.OLD") &&
+            std::filesystem::is_directory(assets_dir + "/Packfile");
+
+    if (!data_ready) {
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Game data not imported; showing Android platform test");
+        if (!psp_window_init(1)) return;
+        while (!stop_requested.load(std::memory_order_relaxed) && psp_window_open()) {
+            psp_window_paint();
+            psp_window_sleep(16);
+        }
+        psp_android_shutdown();
+        return;
+    }
+
+    const std::string run_dir = app_root + "/generated/src";
     std::error_code ec;
     std::filesystem::create_directories(run_dir, ec);
     if (ec || chdir(run_dir.c_str()) != 0) {
@@ -44,7 +62,6 @@ void engine_loop() {
         return;
     }
 
-    const std::string assets_dir = app_files_dir + "/DragonLR/assets";
     setenv("TTT_ASSETS", assets_dir.c_str(), 1);
     char executable[] = "DragonLR";
     char eboot_path[] = "../../game/EBOOT.OLD";

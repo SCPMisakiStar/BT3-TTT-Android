@@ -184,7 +184,7 @@ public final class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQUEST_GAME_FOLDER && requestCode != REQUEST_ASSETS_FOLDER) return;
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
-            if (surfaceReady && hasRequiredGameData()) nativeStartEngine();
+            if (surfaceReady) nativeStartEngine();
             return;
         }
 
@@ -208,12 +208,13 @@ public final class MainActivity extends Activity {
                 importDocumentTree(treeUri, destination);
                 runOnUiThread(() -> {
                     updateImportPanelVisibility();
-                    if (hasRequiredGameData() && surfaceReady) {
+                    if (hasRequiredGameData()) {
                         rendererStatus.setText("Datos listos. Iniciando DragonLR…");
-                        nativeStartEngine();
+                        if (surfaceReady) nativeStartEngine();
                         refreshRendererInfo();
                     } else {
                         rendererStatus.setText("Carpeta importada. Falta importar la otra carpeta.");
+                        if (surfaceReady) nativeStartEngine();
                     }
                 });
             } catch (IOException error) {
@@ -221,7 +222,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     rendererStatus.setText("No se pudo importar la carpeta seleccionada.");
                     Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show();
-                    if (surfaceReady && hasRequiredGameData()) nativeStartEngine();
+                    if (surfaceReady) nativeStartEngine();
                 });
             }
         });
