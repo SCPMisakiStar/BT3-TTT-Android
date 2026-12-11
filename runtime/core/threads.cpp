@@ -224,7 +224,7 @@ static uint64_t next_wake() {
 
 #ifdef _WIN32
 static const char* fb_pick() {
-    if (stop_requested) return "ventana cerrada";
+    if (stop_requested.load(std::memory_order_acquire)) return "ventana cerrada";
     if (switches > switch_cap_v) return "tope de cambios de contexto";
     if (cap_s > 0 && (double)(clock() - t0_real) / CLOCKS_PER_SEC > cap_s) return "corte por tiempo";
     return nullptr;
