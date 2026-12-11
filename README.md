@@ -24,6 +24,8 @@ The goal is to support ARM64 Android phones and tablets, with touchscreen contro
 | Budokai Tenkaichi 3 | Tenkaichi3Decomp | https://github.com/z3xox/Tenkaichi3Decomp |
 | Tenkaichi Tag Team | TTTRecomp | https://github.com/MarquitoK/TTTRecomp |
 
+The upstream README is preserved locally as [README-TTTRecomp.md](README-TTTRecomp.md) for source reference only; it documents the original Windows project, not DragonLR's Android build process.
+
 ## License
 
 Original DragonLR contributions in this repository are offered under **GNU GPL v3.0**; see [LICENSE](LICENSE).
