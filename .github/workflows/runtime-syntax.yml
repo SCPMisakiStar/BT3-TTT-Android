@@ -27,5 +27,5 @@ jobs:
                    runtime/core/threads.cpp runtime/cpu/vfpu.cpp runtime/gpu/ge.cpp runtime/gpu/gpu.cpp \
                    runtime/net/online.cpp runtime/net/udp.cpp; do
             echo "=== $f"
-            "$CXX" -std=c++17 -fsyntax-only -w -fno-strict-aliasing -DDRAGONLR_RUNTIME_AVAILABLE=1 -Iruntime "$f" 2>&1 | grep -E "error|fatal" | head -25 || true
+            "$CXX" -std=c++17 -fsyntax-only -w -fno-strict-aliasing -DDRAGONLR_RUNTIME_AVAILABLE=1 -ferror-limit=0 -Iruntime "$f" 2>&1 | grep -E "error|fatal" | sed -E "s/^[^ ]*:[0-9]+:[0-9]+: //" | sort | uniq -c | sort -rn | head -60 || true
           done

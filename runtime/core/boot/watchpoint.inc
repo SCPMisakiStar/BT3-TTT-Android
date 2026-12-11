@@ -254,5 +254,8 @@ static void watch_arm(uint32_t) {}
 bool psp_watch_nodes = false;
 void psp_watch_node(uint32_t, uint32_t) {}
 #endif
-
-
+#ifndef _WIN32
+/* The memory watchpoint is a Windows debugging tool; the HLE call tracker in hle.inc still needs its per-thread record. */
+struct HleCur { int id = -1; uint32_t a[4] = {0, 0, 0, 0}; uint32_t ra = 0; };
+static HleCur hle_cur[8];
+#endif
