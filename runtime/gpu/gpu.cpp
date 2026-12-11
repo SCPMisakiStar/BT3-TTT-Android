@@ -4440,7 +4440,7 @@ static void gv_mt_dispatch(int nch) {
     int c;
     while (gv_claim(g, &c)) { gv_run_fn(c); P->done.fetch_add(1); }
     uint64_t w0 = perf_clock();
-    for (int sp = 0; P->done.load() < (uint32_t)nch; sp++) { if (sp < 2000) _mm_pause(); else std::this_thread::yield(); }
+    for (int sp = 0; P->done.load() < (uint32_t)nch; sp++) { if (sp < 2000) psp_cpu_relax(); else std::this_thread::yield(); }
     uint64_t t1 = perf_clock();
     gv_mt_t[0] += w0 - t0; gv_mt_t[1] += t1 - w0;
     gv_mt_active.store(0);
@@ -4561,7 +4561,7 @@ static void gv_aworker() {
     uint64_t t0 = perf_clock();
     for (;;) {
         while (gv_take()) t0 = perf_clock();
-        if (perf_clock() - t0 < 150000) { _mm_pause(); continue; }
+        if (perf_clock() - t0 < 150000) { psp_cpu_relax(); continue; }
         std::unique_lock<std::mutex> lk(*gv_am);
         gv_slp++;
         gv_acv->wait(lk, [] { return gv_clm.load() < gv_pub.load(); });
@@ -4601,7 +4601,7 @@ static void gv_defer_run() {
     uint64_t t0 = perf_clock();
     uint32_t mine = 0;
     while (gv_clm.load() < gv_dqn) if (gv_take() == 2) mine++;
-    for (int sp = 0; gv_dn.load(std::memory_order_acquire) < gv_dqn; sp++) { if (sp < 4000) _mm_pause(); else std::this_thread::yield(); }
+    for (int sp = 0; gv_dn.load(std::memory_order_acquire) < gv_dqn; sp++) { if (sp < 4000) psp_cpu_relax(); else std::this_thread::yield(); }
     uint64_t t1 = perf_clock();
     gc_st[gc_mode()][7] += t1 - t0;
     uint32_t tot = 0;
