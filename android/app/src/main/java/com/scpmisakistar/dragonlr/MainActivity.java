@@ -18,6 +18,12 @@ import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.util.Log;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -46,6 +52,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         nativeSetAppDataDir(getFilesDir().getAbsolutePath());
+        copyBundledSupportAssets();
         FrameLayout root = new FrameLayout(this);
 
         surfaceView = new SurfaceView(this);
@@ -85,6 +92,43 @@ public final class MainActivity extends Activity {
         status.setMargins(dp(12), dp(12), dp(12), 0);
         root.addView(rendererStatus, status);
         setContentView(root);
+    }
+
+    private void copyBundledSupportAssets() {
+        File appRoot = new File(getFilesDir(), "DragonLR");
+        File marker = new File(appRoot, ".support-assets-v1");
+        if (marker.exists()) return;
+        try {
+            copyAssetTree("games/ttt", new File(appRoot, "games/ttt"));
+            if (!appRoot.exists() && !appRoot.mkdirs())
+                throw new IOException("No se pudo crear el directorio privado de DragonLR");
+            if (!marker.createNewFile() && !marker.exists())
+                throw new IOException("No se pudo crear el marcador de recursos");
+        } catch (IOException error) {
+            Log.e("DragonLR", "No se pudieron copiar los recursos de soporte", error);
+        }
+    }
+
+    private void copyAssetTree(String assetPath, File destination) throws IOException {
+        String[] children = getAssets().list(assetPath);
+        if (children != null && children.length > 0) {
+            if (!destination.exists() && !destination.mkdirs())
+                throw new IOException("No se pudo crear " + destination);
+            for (String child : children)
+                copyAssetTree(assetPath + "/" + child, new File(destination, child));
+            return;
+        }
+
+        if (destination.exists()) return;
+        File parent = destination.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs())
+            throw new IOException("No se pudo crear " + parent);
+        try (InputStream input = getAssets().open(assetPath);
+             FileOutputStream output = new FileOutputStream(destination)) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+        }
     }
 
     private void refreshRendererInfo() {

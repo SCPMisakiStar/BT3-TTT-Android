@@ -2,7 +2,16 @@ plugins {
     id "com.android.application"
 }
 
+def dragonlrRepoRoot = rootProject.projectDir.parentFile
+def dragonlrSupportAssets = layout.buildDirectory.dir("generated/dragonlrSupportAssets")
+
 android {
+    sourceSets {
+        main {
+            assets.srcDir(dragonlrSupportAssets)
+        }
+    }
+
     namespace "com.scpmisakistar.dragonlr"
     compileSdk 36
     ndkVersion "28.2.13676358"
@@ -45,4 +54,13 @@ android {
             version "3.22.1"
         }
     }
+}
+
+tasks.register("copyDragonLRSupportAssets", Copy) {
+    from(new File(dragonlrRepoRoot, "games/ttt"))
+    into(new File(dragonlrSupportAssets.get().asFile, "games/ttt"))
+}
+
+tasks.named("preBuild").configure {
+    dependsOn("copyDragonLRSupportAssets")
 }
