@@ -10,7 +10,7 @@
 #include <chrono>
 #include <atomic>
 #include <csignal>
-#ifdef __linux__
+#if defined(__linux__) && !defined(__ANDROID__)
 #include <execinfo.h>
 #endif
 

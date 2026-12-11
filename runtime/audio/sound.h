@@ -1184,7 +1184,7 @@ static bool snd_hle(Ctx& c, const char* n, uint32_t* out) {
             for (int i = 0; i < 4; i++) if (sas_n[i].used)
                 for (int q = 0; q < SAS_VOICES; q++) if (sas_n[i].v[q].type && !sas_n[i].v[q].end) act++;
             printf("sound: salida %lld, atraso %lld muestras, %lld vacios, %d voces vivas\n",
-                   n_out, snd_lag(), snd_starved, act);
+                   n_out, snd_lag(), (long long)snd_starved, act);
             fflush(stdout);
         }
         snd_pause(snd_samples2);

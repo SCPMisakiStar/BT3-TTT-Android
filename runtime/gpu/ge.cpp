@@ -124,7 +124,7 @@ void psp_gpu_split_time(int on);
 
 // per-player HUD nodes: the list range each piece drew into (view | ring << 3). Entering one, its through-mode
 // vertices are measured first and the GPU places the whole piece in the view from that box (0xFD/0xFE/0xFF)
-struct HudNode { uint32_t lo, hi; int code; long at; };
+struct HudNode { uint32_t lo, hi; int code; long long at; };
 static HudNode hud_nodes[2][64];
 static int hud_nn[2];
 static bool hud_on = false;
@@ -187,7 +187,7 @@ static void hud_scan(uint32_t lo, uint32_t hi, uint32_t base, float* bb) {
 
 // list ranges drawn for another player outside his HUD pass (the clash button of player 2): his button icons
 void psp_gpu_icon_player(int k);
-struct IconRange { uint32_t lo, hi; int k; long at; int slot; };
+struct IconRange { uint32_t lo, hi; int k; long long at; int slot; };
 static IconRange ic_rng[8];
 static int ic_n = 0;
 static bool ic_on = false;
