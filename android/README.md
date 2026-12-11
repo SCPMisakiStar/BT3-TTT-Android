@@ -6,7 +6,7 @@ Este directorio contiene el proyecto Android separado de las herramientas de PC 
 
 **Etapa 1 — superficie Android nativa, EGL/GLES 3.0 y puente táctil inicial.**
 
-La aplicación crea una SurfaceView, entrega su ANativeWindow a C++ mediante JNI, crea un contexto EGL OpenGL ES 3.0 en un hilo nativo y presenta una figura de prueba. La capa puede recibir una textura GLES y contiene un puente táctil que traduce zonas de la pantalla a los bits de botones PSP.
+La aplicación crea una SurfaceView, entrega su ANativeWindow a C++ mediante JNI y crea un contexto EGL OpenGL ES 3.0 en un hilo nativo. La capa de ventana presenta una figura de prueba y ya tiene una ruta para subir a GLES el framebuffer RGBA convertido desde el lienzo CPU de PSP. El punto de entrega se marca al final de psp_gpu_to_window() en runtime/gpu/gpu.cpp. También incluye un puente táctil que traduce zonas de la pantalla a los bits de botones PSP.
 
 La implementación Android está en runtime/ui/window_android.cpp. La implementación Win32 de runtime/ui/window.cpp se conserva; sus stubs genéricos quedan excluidos en Android.
 
