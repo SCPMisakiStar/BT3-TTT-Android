@@ -36,7 +36,7 @@ void engine_loop() {
         return;
     }
 
-    const std::string run_dir = app_files_dir + "/DragonLR/run";
+    const std::string run_dir = app_files_dir + "/DragonLR/generated/src";
     std::error_code ec;
     std::filesystem::create_directories(run_dir, ec);
     if (ec || chdir(run_dir.c_str()) != 0) {
@@ -44,7 +44,7 @@ void engine_loop() {
         return;
     }
 
-    const std::string assets_dir = app_files_dir + "/assets";
+    const std::string assets_dir = app_files_dir + "/DragonLR/assets";
     setenv("TTT_ASSETS", assets_dir.c_str(), 1);
     char executable[] = "DragonLR";
     char eboot_path[] = "../../game/EBOOT.OLD";

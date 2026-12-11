@@ -29,7 +29,7 @@ Si existe generated/src/game_data.cpp y generated/src/tablas.cpp, CMake incorpor
 | Compile SDK / Target SDK | API 36 |
 | Gráficos | EGL + OpenGL ES 3.0 |
 
-## Preparación de los datos del juego\n\nLa generación de código se realiza en el host con las herramientas existentes del repositorio. Antes de sincronizar/compilar Android, ejecuta el proceso de preparación con tu propia ISO hasta generar generated/src. La aplicación espera encontrar en su directorio privado de archivos:\n\n- game/EBOOT.OLD y game/overlays/\n- assets/Packfile y el resto de assets preparados\n\nEl runtime usa esa estructura desde su directorio de ejecución. No se incluye ni se redistribuye una ISO o contenido protegido del juego. La importación de esas carpetas desde Android todavía está pendiente.\n\n## Siguientes tareas del port
+## Preparación de los datos del juego\n\nLa generación de código se realiza en el host con las herramientas existentes del repositorio. Antes de sincronizar/compilar Android, ejecuta el proceso de preparación con tu propia ISO hasta generar generated/src. La aplicación espera encontrar en su directorio privado de archivos:\n\n- game/EBOOT.OLD y game/overlays/\n- assets/Packfile y el resto de assets preparados\n\nEl runtime crea DragonLR/generated/src como directorio de ejecución; desde ahí, sus rutas relativas ../../game y ../../assets apuntan a las carpetas indicadas. No se incluye ni se redistribuye una ISO o contenido protegido del juego. La importación de esas carpetas desde Android todavía está pendiente.\n\n## Siguientes tareas del port
 
 1. Integrar las fuentes generadas por el recompilador TTT en CMake sin incluir ISOs ni datos protegidos.
 2. Adaptar el renderizador GE: OpenGL 3.3 de escritorio no equivale a GLES 3.0.
