@@ -1,0 +1,301 @@
+#include "psp.h"
+
+#include <android/native_window.h>
+#include <android/native_window_jni.h>
+#include <android/log.h>
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
+#include <sys/sysinfo.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#ifndef EGL_OPENGL_ES3_BIT
+#define EGL_OPENGL_ES3_BIT 0x0040
+#endif
+
+extern bool abierta;
+
+namespace {
+constexpr char LOG_TAG[] = "DragonLR";
+std::mutex surface_mutex;
+std::mutex info_mutex;
+std::condition_variable surface_ready;
+ANativeWindow* native_window = nullptr;
+EGLDisplay display = EGL_NO_DISPLAY;
+EGLSurface surface = EGL_NO_SURFACE;
+EGLContext context = EGL_NO_CONTEXT;
+GLuint triangle_program = 0, texture_program = 0;
+GLuint triangle_vao = 0, triangle_vbo = 0;
+GLuint texture_vao = 0, texture_vbo = 0;
+GLuint external_texture = 0;
+int view_width = 0, view_height = 0;
+std::string renderer_info = "DragonLR · esperando superficie Android";
+std::atomic<uint32_t> touch_buttons{0};
+std::atomic<int> touch_x{128}, touch_y{128};
+std::atomic<bool> frame_ready{false};
+const auto clock_origin = std::chrono::steady_clock::now();
+
+const char* triangle_vs = R"(#version 300 es
+layout(location=0) in vec2 p;
+layout(location=1) in vec3 c;
+out vec3 color;
+void main(){ gl_Position=vec4(p,0.0,1.0); color=c; })";
+const char* triangle_fs = R"(#version 300 es
+precision mediump float;
+in vec3 color;
+out vec4 outColor;
+void main(){ outColor=vec4(color,1.0); })";
+const char* texture_vs = R"(#version 300 es
+layout(location=0) in vec2 p;
+layout(location=1) in vec2 uv;
+out vec2 texCoord;
+void main(){ gl_Position=vec4(p,0.0,1.0); texCoord=uv; })";
+const char* texture_fs = R"(#version 300 es
+precision mediump float;
+in vec2 texCoord;
+uniform sampler2D image;
+out vec4 outColor;
+void main(){ outColor=texture(image,texCoord); })";
+
+GLuint compile_shader(GLenum type, const char* source) {
+    GLuint shader=glCreateShader(type);
+    if(!shader) return 0;
+    glShaderSource(shader,1,&source,nullptr);
+    glCompileShader(shader);
+    GLint ok=GL_FALSE;
+    glGetShaderiv(shader,GL_COMPILE_STATUS,&ok);
+    if(ok!=GL_TRUE){
+        char log[1024]={};
+        glGetShaderInfoLog(shader,sizeof(log),nullptr,log);
+        __android_log_print(ANDROID_LOG_ERROR,LOG_TAG,"Shader error: %s",log);
+        glDeleteShader(shader);
+        return 0;
+    }
+    return shader;
+}
+GLuint make_program(const char* vs_source,const char* fs_source) {
+    GLuint vs=compile_shader(GL_VERTEX_SHADER,vs_source);
+    GLuint fs=compile_shader(GL_FRAGMENT_SHADER,fs_source);
+    if(!vs||!fs){ if(vs)glDeleteShader(vs); if(fs)glDeleteShader(fs); return 0; }
+    GLuint program=glCreateProgram();
+    glAttachShader(program,vs); glAttachShader(program,fs); glLinkProgram(program);
+    glDeleteShader(vs); glDeleteShader(fs);
+    GLint ok=GL_FALSE;
+    glGetProgramiv(program,GL_LINK_STATUS,&ok);
+    if(ok!=GL_TRUE){
+        char log[1024]={};
+        glGetProgramInfoLog(program,sizeof(log),nullptr,log);
+        __android_log_print(ANDROID_LOG_ERROR,LOG_TAG,"Link error: %s",log);
+        glDeleteProgram(program);
+        return 0;
+    }
+    return program;
+}
+
+bool create_egl(ANativeWindow* window) {
+    display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if(display==EGL_NO_DISPLAY) return false;
+    EGLint major=0,minor=0;
+    if(eglInitialize(display,&major,&minor)!=EGL_TRUE) return false;
+    const EGLint attrs[]={
+        EGL_SURFACE_TYPE,EGL_WINDOW_BIT,
+        EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT,
+        EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,
+        EGL_DEPTH_SIZE,0,EGL_STENCIL_SIZE,0,EGL_NONE
+    };
+    EGLConfig config=nullptr;
+    EGLint count=0;
+    if(eglChooseConfig(display,attrs,&config,1,&count)!=EGL_TRUE||count<1) return false;
+    const EGLint context_attrs[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};
+    context=eglCreateContext(display,config,EGL_NO_CONTEXT,context_attrs);
+    if(context==EGL_NO_CONTEXT) return false;
+    surface=eglCreateWindowSurface(display,config,window,nullptr);
+    if(surface==EGL_NO_SURFACE) return false;
+    if(eglMakeCurrent(display,surface,surface,context)!=EGL_TRUE) return false;
+    eglSwapInterval(display,1);
+
+    view_width=ANativeWindow_getWidth(window);
+    view_height=ANativeWindow_getHeight(window);
+    glViewport(0,0,view_width,view_height);
+    triangle_program=make_program(triangle_vs,triangle_fs);
+    texture_program=make_program(texture_vs,texture_fs);
+
+    const GLfloat tri[]={
+         0.00f, 0.62f, 0.95f,0.38f,0.20f,
+        -0.58f,-0.48f, 0.20f,0.72f,0.98f,
+         0.58f,-0.48f, 0.35f,0.88f,0.48f
+    };
+    glGenVertexArrays(1,&triangle_vao);
+    glGenBuffers(1,&triangle_vbo);
+    glBindVertexArray(triangle_vao);
+    glBindBuffer(GL_ARRAY_BUFFER,triangle_vbo);
+    glBufferData(GL_ARRAY_BUFFER,sizeof(tri),tri,GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,5*sizeof(GLfloat),nullptr);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,5*sizeof(GLfloat),
+                          reinterpret_cast<const void*>(2*sizeof(GLfloat)));
+
+    const GLfloat quad[]={
+        -1,-1,0,1, 1,-1,1,1, -1,1,0,0, 1,1,1,0
+    };
+    glGenVertexArrays(1,&texture_vao);
+    glGenBuffers(1,&texture_vbo);
+    glBindVertexArray(texture_vao);
+    glBindBuffer(GL_ARRAY_BUFFER,texture_vbo);
+    glBufferData(GL_ARRAY_BUFFER,sizeof(quad),quad,GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,4*sizeof(GLfloat),nullptr);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1,2,GL_FLOAT,GL_FALSE,4*sizeof(GLfloat),
+                          reinterpret_cast<const void*>(2*sizeof(GLfloat)));
+    glBindVertexArray(0);
+
+    const char* version=reinterpret_cast<const char*>(glGetString(GL_VERSION));
+    const char* renderer=reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+    {
+        std::lock_guard<std::mutex> lock(info_mutex);
+        renderer_info=std::string("DragonLR · Android EGL\n")+
+            (version?version:"OpenGL ES no disponible")+"\nGPU: "+
+            (renderer?renderer:"desconocida")+
+            "\nVentana Android: activa · Runtime TTT: pendiente";
+    }
+    __android_log_print(ANDROID_LOG_INFO,LOG_TAG,"EGL %d.%d; %s",major,minor,renderer?renderer:"GPU desconocida");
+    return triangle_program!=0 && texture_program!=0;
+}
+
+void destroy_egl() {
+    if(display!=EGL_NO_DISPLAY){
+        eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+        if(surface!=EGL_NO_SURFACE) eglDestroySurface(display,surface);
+        if(context!=EGL_NO_CONTEXT) eglDestroyContext(display,context);
+        eglTerminate(display);
+    }
+    if(triangle_vbo) glDeleteBuffers(1,&triangle_vbo);
+    if(texture_vbo) glDeleteBuffers(1,&texture_vbo);
+    if(triangle_vao) glDeleteVertexArrays(1,&triangle_vao);
+    if(texture_vao) glDeleteVertexArrays(1,&texture_vao);
+    if(triangle_program) glDeleteProgram(triangle_program);
+    if(texture_program) glDeleteProgram(texture_program);
+    display=EGL_NO_DISPLAY; surface=EGL_NO_SURFACE; context=EGL_NO_CONTEXT;
+    triangle_vbo=texture_vbo=triangle_vao=texture_vao=0;
+    triangle_program=texture_program=0;
+}
+} // namespace
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_scpmisakistar_dragonlr_MainActivity_nativeSetSurface(JNIEnv* env,jclass,jobject java_surface) {
+    ANativeWindow* next=java_surface?ANativeWindow_fromSurface(env,java_surface):nullptr;
+    {
+        std::lock_guard<std::mutex> lock(surface_mutex);
+        if(native_window) ANativeWindow_release(native_window);
+        native_window=next;
+    }
+    surface_ready.notify_all();
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_scpmisakistar_dragonlr_MainActivity_nativeSetTouchState(JNIEnv*,jclass,jint buttons,jint x,jint y) {
+    touch_buttons.store(static_cast<uint32_t>(buttons),std::memory_order_relaxed);
+    touch_x.store(x,std::memory_order_relaxed);
+    touch_y.store(y,std::memory_order_relaxed);
+}
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_scpmisakistar_dragonlr_MainActivity_nativeGetRendererInfo(JNIEnv* env,jclass) {
+    std::lock_guard<std::mutex> lock(info_mutex);
+    return env->NewStringUTF(renderer_info.c_str());
+}
+
+bool psp_window_init(int) {
+    ANativeWindow* window=nullptr;
+    {
+        std::unique_lock<std::mutex> lock(surface_mutex);
+        if(!surface_ready.wait_for(lock,std::chrono::seconds(15),[]{return native_window!=nullptr;})){
+            __android_log_print(ANDROID_LOG_ERROR,LOG_TAG,"Timed out waiting for SurfaceView");
+            return false;
+        }
+        window=native_window;
+        ANativeWindow_acquire(window);
+    }
+    ANativeWindow_setBuffersGeometry(window,0,0,WINDOW_FORMAT_RGBA_8888);
+    bool ok=create_egl(window);
+    ANativeWindow_release(window);
+    if(!ok){ destroy_egl(); return false; }
+    abierta=true;
+    return true;
+}
+void psp_android_shutdown(){ destroy_egl(); abierta=false; }
+void psp_link_queue(const char*) {}
+void psp_window_wait(volatile bool* done){
+    while(done&&!*done&&abierta) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+}
+void psp_window_paint(){
+    if(display==EGL_NO_DISPLAY||surface==EGL_NO_SURFACE) return;
+    glViewport(0,0,view_width,view_height);
+    glClearColor(0.035f,0.045f,0.075f,1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if(external_texture&&texture_program){
+        glUseProgram(texture_program);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D,external_texture);
+        glUniform1i(glGetUniformLocation(texture_program,"image"),0);
+        glBindVertexArray(texture_vao);
+        glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+    }else if(triangle_program){
+        glUseProgram(triangle_program);
+        glBindVertexArray(triangle_vao);
+        glDrawArrays(GL_TRIANGLES,0,3);
+    }
+    glBindVertexArray(0);
+    if(eglSwapBuffers(display,surface)!=EGL_TRUE)
+        __android_log_print(ANDROID_LOG_WARN,LOG_TAG,"eglSwapBuffers: 0x%x",eglGetError());
+    frame_ready.store(false,std::memory_order_relaxed);
+}
+void psp_window_frame_ready(){frame_ready.store(true,std::memory_order_relaxed);}
+bool psp_window_hook_due(){return frame_ready.load(std::memory_order_relaxed);}
+void psp_window_texture(unsigned texture,int,int,int,int,void*){external_texture=texture;}
+double psp_window_present_gpu(bool){return -1.0;}
+void psp_window_texture_dual(unsigned){}
+void psp_window_texture_mid(unsigned,int){}
+void psp_window_mid_stats(int* n,double* avg,double* mx){if(n)*n=0;if(avg)*avg=0;if(mx)*mx=0;}
+double psp_window_mid_due(){return 0.0;}
+void psp_window_mid_paint(){}
+void psp_window_notice(const char* s){if(s)__android_log_print(ANDROID_LOG_INFO,LOG_TAG,"%s",s);}
+void psp_window_repeat(int){}
+void psp_window_target(int* w,int* h){if(w)*w=view_width>0?view_width:480;if(h)*h=view_height>0?view_height:272;}
+double psp_window_fps(){return 0.0;}
+double psp_window_aspect(){return view_height>0?static_cast<double>(view_width)/view_height:480.0/272.0;}
+uint32_t psp_window_buttons(){return touch_buttons.load(std::memory_order_relaxed);}
+void psp_window_sample(){}
+void psp_window_lat(int,int){}
+int psp_window_language(){return 1;}
+void psp_window_busy(int,int,int){}
+void psp_window_rumble(float,float,int){}
+void psp_window_rumble_set(int,float,float,int){}
+void psp_window_stick(uint8_t* x,uint8_t* y){if(x)*x=static_cast<uint8_t>(touch_x.load());if(y)*y=static_cast<uint8_t>(touch_y.load());}
+int psp_input_local(int,uint32_t*,uint8_t*,uint8_t*){return 1;}
+bool psp_window_report_requested(){return false;}
+bool psp_window_capture_requested(){return false;}
+int psp_window_debug(){return 0;}
+int psp_window_aniso(){return 0;}
+int psp_window_bias(){return 0;}
+bool psp_window_dump_requested(){return false;}
+bool psp_window_scene_requested(){return false;}
+bool psp_window_lod_toggle(){return false;}
+void psp_window_osk_open(const char*,const char*,int){}
+void psp_window_text_capture(int){}
+int psp_window_text_pop(){return 0;}
+int psp_window_osk_state(char* out,int cap){if(out&&cap>0)out[0]=0;return 2;}
+bool psp_window_clock_requested(){return false;}
+bool psp_window_rate_requested(){return false;}
+bool psp_window_pos_requested(){return false;}
+void psp_window_sleep(int ms){if(ms>0)std::this_thread::sleep_for(std::chrono::milliseconds(ms));}
+void psp_window_bm_end(const char*){abierta=false;}
+uint32_t psp_window_ram_mb(){struct sysinfo i{};return sysinfo(&i)==0?static_cast<uint32_t>((static_cast<uint64_t>(i.totalram)*i.mem_unit)>>20):0;}
+unsigned psp_window_ms(){return static_cast<unsigned>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-clock_origin).count());}
+double psp_window_clock(){return std::chrono::duration<double>(std::chrono::steady_clock::now()-clock_origin).count();}

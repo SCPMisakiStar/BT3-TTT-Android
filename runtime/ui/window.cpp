@@ -17,7 +17,7 @@ static int lien_w = 480, lien_h = 272;
 static uint32_t* pixeles = lienzo.data();
 static int escala = 2;
 int psp_scale_refine(const char* vendor, const char* renderer);
-static bool abierta = false;
+bool abierta = false;
 
 #ifdef _WIN32
 extern "C" __declspec(dllimport) unsigned __stdcall timeBeginPeriod(unsigned);
@@ -1419,7 +1419,7 @@ double psp_window_clock() {
     return (pause_n > 0 ? pause_t0 : raw_clock()) - pause_total;
 }
 
-#else
+#elif !defined(__ANDROID__)
 
 bool psp_window_init(int esc) { escala = esc; return false; }
 void psp_link_queue(const char*) {}
