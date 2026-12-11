@@ -199,6 +199,9 @@ void destroy_egl() {
     display=EGL_NO_DISPLAY; surface=EGL_NO_SURFACE; context=EGL_NO_CONTEXT;
     triangle_vbo=texture_vbo=triangle_vao=texture_vao=canvas_texture=0;
     triangle_program=texture_program=0;
+    canvas_texture_width=canvas_texture_height=0;
+    external_texture=0;
+    frame_ready.store(false,std::memory_order_relaxed);
 }
 } // namespace
 
