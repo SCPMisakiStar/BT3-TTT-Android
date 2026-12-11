@@ -1,0 +1,77 @@
+name: Android TTT build
+
+on:
+  push:
+    branches:
+      - android-ttt
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ttt-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build DragonLR APK (TTT)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK, NDK and CMake
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;28.2.13676358" \
+            "cmake;3.22.1"
+
+      - name: Set up Gradle 9.6.0
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+
+      - name: Detect build mode
+        id: build-mode
+        shell: bash
+        run: |
+          if [[ -f generated/src/game_data.cpp && -f generated/src/tablas.cpp ]]; then
+            echo "mode=runtime" >> "$GITHUB_OUTPUT"
+            echo "### TTT runtime build" >> "$GITHUB_STEP_SUMMARY"
+            echo "Generated game translation units were found. CMake will compile the TTT runtime." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "mode=shell" >> "$GITHUB_OUTPUT"
+            echo "::warning::generated/src/game_data.cpp and/or tablas.cpp are missing. This run will compile only the Android test shell, not a playable game."
+            {
+              echo "### Android test-shell build only"
+              echo "Generated TTT sources are absent. The APK validates the Android shell, EGL, JNI and native build setup; it is **not a playable game build**."
+              echo "Prepare the game locally with the repository tools before committing the generated source files if you want CI to compile the full runtime."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Build debug APK
+        working-directory: android
+        run: gradle --no-daemon --stacktrace --warning-mode all assembleDebug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DragonLR-android-ttt-${{ steps.build-mode.outputs.mode }}-${{ github.sha }}
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
