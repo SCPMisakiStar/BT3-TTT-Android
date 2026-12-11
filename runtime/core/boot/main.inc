@@ -133,7 +133,11 @@ void psp_boot_mark(const char* what) {
 }
 
 void psp_link_queue(const char* s);
+#ifdef __ANDROID__
+int psp_runtime_main(int argc, char** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     setvbuf(stdout, nullptr, _IONBF, 0);
     psp_boot_mark("main");
     env_migrate();

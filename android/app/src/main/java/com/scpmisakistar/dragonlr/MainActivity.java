@@ -33,24 +33,26 @@ public final class MainActivity extends Activity {
     private int gamepadX = 128;
     private int gamepadY = 128;
 
+    private static native void nativeSetAppDataDir(String path);
     private static native void nativeSetSurface(android.view.Surface surface);
     private static native void nativeSetTouchState(int buttons, int stickX, int stickY);
     private static native void nativeSetGamepadState(int buttons, int stickX, int stickY);
-    private static native void nativeStartPlatformDemo();
-    private static native void nativeStopPlatformDemo();
+    private static native void nativeStartEngine();
+    private static native void nativeStopEngine();
     private static native String nativeGetRendererInfo();
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        nativeSetAppDataDir(getFilesDir().getAbsolutePath());
         FrameLayout root = new FrameLayout(this);
 
         surfaceView = new SurfaceView(this);
         surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder holder) {
                 nativeSetSurface(holder.getSurface());
-                nativeStartPlatformDemo();
+                nativeStartEngine();
                 surfaceReady = true;
                 refreshRendererInfo();
             }
@@ -60,7 +62,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void surfaceDestroyed(SurfaceHolder holder) {
                 surfaceReady = false;
-                nativeStopPlatformDemo();
+                nativeStopEngine();
                 nativeSetSurface(null);
             }
         });
