@@ -25,6 +25,7 @@ La implementación Win32 de `runtime/ui/window.cpp` se conserva. Sus stubs gené
 ## Requisitos
 
 - Android Studio compatible con Android Gradle Plugin 9.4.0.
+- Gradle 9.6.0.
 - JDK 17.
 - Android SDK Platform 36.
 - Android NDK 28.2.13676358.
