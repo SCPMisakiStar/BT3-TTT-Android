@@ -39,6 +39,7 @@ int main() {
 
     // Taken branch executes exactly one delay-slot instruction.
     std::memset(memory, 0, sizeof(memory));
+    ctx = {};   // registers from the previous case (r10 == 12) must not leak into this one
     put(0x200, i_type(9, 0, 8, 1));             // t0 = 1
     put(0x204, i_type(4, 8, 8, 2));             // beq t0,t0,+2 -> 0x210
     put(0x208, i_type(9, 0, 9, 9));             // delay slot: t1 = 9
