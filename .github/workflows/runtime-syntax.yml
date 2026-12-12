@@ -42,6 +42,7 @@ jobs:
           files=(
             runtime/ui/window.cpp
             runtime/ui/window_android.cpp
+            runtime/ui/android_ui_stubs.cpp
             runtime/core/boot.cpp
             runtime/core/hooks.cpp
             runtime/core/threads.cpp
