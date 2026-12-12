@@ -50,7 +50,10 @@ jobs:
         id: link
         continue-on-error: true
         working-directory: android
-        run: gradle --no-daemon --warning-mode none :app:buildCMakeDebug[arm64-v8a] 2>&1 | tee "$RUNNER_TEMP/link.log"
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle --no-daemon --warning-mode none ":app:buildCMakeDebug[arm64-v8a]" 2>&1 | tee "$RUNNER_TEMP/link.log"
       - name: Summary of errors
         if: always()
         run: |
