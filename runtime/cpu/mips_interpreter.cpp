@@ -90,6 +90,14 @@ bool MipsInterpreter::execute(uint32_t w, uint32_t pc) {
         else if (likely) annul_delay_slot_ = true;
     };
 
+    // Allegrex uses COP2/opcode 0x12 for both VFPU and V condition branches.
+    if (op == 0x12 && rs == 8) {
+        const unsigned kind = rt & 3u;
+        const bool condition = ((c_.vctrl[6] >> ((w >> 18) & 7u)) & 1u) != 0;
+        const bool take = (kind == 1u || kind == 3u) ? condition : !condition;
+        branch(take, kind >= 2u);
+        return true;
+    }
     if (is_vfpu(op)) {
         psp_vfpu(c_, pc, w);
         return true;
