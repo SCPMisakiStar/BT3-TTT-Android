@@ -120,6 +120,8 @@ bool MipsInterpreter::execute(uint32_t w, uint32_t pc) {
             case 0x11: c_.hi = a; return true;
             case 0x12: wr(rd, c_.lo); return true;
             case 0x13: c_.lo = a; return true;
+            case 0x16: wr(rd, psp_clz(a)); return true;                     // clz (Allegrex SPECIAL)
+            case 0x17: wr(rd, psp_clz(~a)); return true;                    // clo
             case 0x18: psp_mult(c_, si(a), si(b)); return true;
             case 0x19: psp_multu(c_, a, b); return true;
             case 0x1A: psp_div(c_, si(a), si(b)); return true;
@@ -243,7 +245,7 @@ bool MipsInterpreter::execute(uint32_t w, uint32_t pc) {
                     case 0x01: c_.f[fd].f = x - y; return true;              // sub.s
                     case 0x02: c_.f[fd].f = x * y; return true;              // mul.s
                     case 0x03: c_.f[fd].f = x / y; return true;              // div.s
-                    case 0x04: c_.f[fd].f = std::sqrt(x); return true;       // sqrt.s
+                    case 0x04: c_.f[fd].f = psp_sqrt(x); return true;       // sqrt.s
                     case 0x05: c_.f[fd].f = std::fabs(x); return true;       // abs.s
                     case 0x06: c_.f[fd].f = x; return true;                 // mov.s
                     case 0x07: c_.f[fd].f = -x; return true;                // neg.s
@@ -258,19 +260,14 @@ bool MipsInterpreter::execute(uint32_t w, uint32_t pc) {
                             const bool unordered = psp_nan(x, y);
                             const bool equal = !unordered && x == y;
                             const bool less = !unordered && x < y;
-                            const unsigned cond = fn & 15u;
-                            const bool result =
-                                (cond & 1u ? unordered : false) ||
-                                (cond & 2u ? equal : false) ||
-                                (cond & 4u ? less : false) ||
-                                (cond & 8u ? unordered : false);
-                            c_.fcc = result;
-                            c_.fcr31 = (c_.fcr31 & ~0x00800000u) | (result ? 0x00800000u : 0u);
+                            const unsigned cond = fn & 7u;   // bit 3 only selects the signalling variant
+                            c_.fcc = ((cond & 1u) && unordered) || ((cond & 2u) && equal) || ((cond & 4u) && less);
                             return true;
                         }
                         break;
                 }
             }
+            if (rs == 20 && fn == 0x20) { c_.f[sa].f = static_cast<float>(c_.f[rd].i); return true; }   // cvt.s.w
             break;
         case 0x31: c_.f[rt].u = psp_l32(a + simm); return true;            // LWC1
         case 0x39: psp_s32(a + simm, c_.f[rt].u); return true;             // SWC1
