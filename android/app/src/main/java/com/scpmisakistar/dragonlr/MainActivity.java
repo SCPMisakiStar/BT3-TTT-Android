@@ -54,6 +54,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_GAME_FOLDER = 1001;
     private static final int REQUEST_ASSETS_FOLDER = 1002;
     private static final int REQUEST_ISO = 1003;
+    private static final int REQUEST_SAVE_LOG = 1004;
     private static final long NEEDED_FREE_BYTES = 4L << 30;   // ISO is read in place; ~2 GB of assets + game + working space
     private volatile boolean importing;
 
@@ -67,6 +68,7 @@ public final class MainActivity extends Activity {
     private int gamepadY = 128;
 
     private static native boolean nativeRuntimeAvailable();
+    private static native void nativeStartLog(String path);
     private static native void nativeSetAppDataDir(String path);
     private static native void nativeSetSurface(android.view.Surface surface);
     private static native void nativeSetTouchState(int buttons, int stickX, int stickY);
@@ -78,6 +80,9 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        AppLog.init(this);
+        nativeStartLog(AppLog.path());
+        AppLog.log("lifecycle", "onCreate");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         nativeSetAppDataDir(getFilesDir().getAbsolutePath());
         copyBundledSupportAssets();
@@ -86,6 +91,8 @@ public final class MainActivity extends Activity {
         surfaceView = new SurfaceView(this);
         surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder holder) {
+                logDataState();
+                AppLog.log("surface", "created, game data present=" + hasRequiredGameData() + ", runtime=" + nativeRuntimeAvailable());
                 nativeSetSurface(holder.getSurface());
                 nativeStartEngine();
                 surfaceReady = true;
@@ -96,6 +103,7 @@ public final class MainActivity extends Activity {
                 refreshRendererInfo();
             }
             @Override public void surfaceDestroyed(SurfaceHolder holder) {
+                AppLog.log("surface", "destroyed");
                 surfaceReady = false;
                 nativeStopEngine();
                 nativeSetSurface(null);
@@ -134,6 +142,10 @@ public final class MainActivity extends Activity {
         Button deleteData = new Button(this);
         deleteData.setText("Borrar datos");
         deleteData.setOnClickListener(view -> confirmDeleteData());
+        Button saveLog = new Button(this);
+        saveLog.setText("Guardar log");
+        saveLog.setOnClickListener(view -> saveLogCopy());
+        importPanel.addView(saveLog);
         importPanel.addView(importIso);
         importPanel.addView(importGame);   // advanced: folders already prepared elsewhere
         importPanel.addView(importAssets);
@@ -199,6 +211,17 @@ public final class MainActivity extends Activity {
                     ? View.VISIBLE : View.GONE);
     }
 
+    private void logDataState() {
+        File root = new File(getFilesDir(), "DragonLR");
+        for (String rel : new String[]{"game/EBOOT.OLD", "game/EBOOT.OLD.60", "game/.import_ok", "assets/Packfile", "assets/.port_assets_ok", "private/EBOOT.elf", "games/ttt/recomp.txt"}) {
+            File f = new File(root, rel);
+            AppLog.log("data", rel + ": " + (f.isDirectory() ? "dir" : f.isFile() ? f.length() + " bytes" : "MISSING"));
+        }
+        File ov = new File(root, "game/overlays");
+        String[] names = ov.list();
+        AppLog.log("data", "game/overlays: " + (names == null ? "MISSING" : names.length + " files"));
+    }
+
     private boolean hasRequiredGameData() {
         File root = new File(getFilesDir(), "DragonLR");
         return new File(root, "game/EBOOT.OLD").isFile() &&
@@ -206,6 +229,15 @@ public final class MainActivity extends Activity {
     }
 
     // ---- Import straight from the user's own ISO (local only: nothing leaves the device) ----
+    private void saveLogCopy() {
+        AppLog.log("log", "user asked to save a copy");
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TITLE, new File(AppLog.path()).getName());
+        startActivityForResult(intent, REQUEST_SAVE_LOG);
+    }
+
     private void chooseIso() {
         if (importing) return;
         nativeStopEngine();
@@ -224,6 +256,7 @@ public final class MainActivity extends Activity {
             return;
         }
         importing = true;
+        AppLog.log("import", "start, ISO " + isoUri + ", free " + (appRoot.getUsableSpace() >> 20) + " MB");
         File marker = new File(appRoot, ".import-in-progress");
         try { marker.createNewFile(); } catch (IOException ignored) { }
         rendererStatus.setText("Preparando la importación…");
@@ -248,10 +281,10 @@ public final class MainActivity extends Activity {
                 } catch (IOException none) { /* public builds have none */ }
 
                 if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
-                final ImportProgress cb = (stage, index, count, fraction, text) -> runOnUiThread(() -> {
+                final ImportProgress cb = (stage, index, count, fraction, text) -> { AppLog.log("import/" + stage, (fraction >= 0 ? Math.round(fraction * 100) + "% " : "") + text); runOnUiThread(() -> {
                     String pct = fraction >= 0 ? String.format(" %d%%", Math.round(fraction * 100)) : "";
                     rendererStatus.setText(String.format("Importando (%d/%d) %s%s\n%s", index, count, stage, pct, text == null ? "" : text));
-                });
+                }); };
                 PyObject entry = Python.getInstance().getModule("dragonlr_entry");
                 Map<PyObject, PyObject> result = entry.callAttr("run", isoPath, appRoot.getAbsolutePath(), ebootPath, cb).asMap();
                 boolean ok = false; String message = "", stage = "";
@@ -260,11 +293,13 @@ public final class MainActivity extends Activity {
                     if (k.equals("ok")) ok = e.getValue().toBoolean();
                     else if (k.equals("message")) message = e.getValue().toString();
                     else if (k.equals("stage")) stage = e.getValue().toString();
+                    else AppLog.log("import/result", k + " = " + e.getValue());
                 }
                 final boolean fok = ok; final String fmsg = message, fstage = stage;
                 runOnUiThread(() -> finishIsoImport(fok, fstage, fmsg, marker));
             } catch (Throwable error) {
                 Log.e("DragonLR", "Error importando la ISO", error);
+                AppLog.error("import", "exception", error);
                 runOnUiThread(() -> finishIsoImport(false, "app", String.valueOf(error.getMessage() != null ? error.getMessage() : error), marker));
             } finally {
                 if (pfd != null) try { pfd.close(); } catch (IOException ignored) { }
@@ -275,6 +310,7 @@ public final class MainActivity extends Activity {
 
     private void finishIsoImport(boolean ok, String stage, String message, File marker) {
         importing = false;
+        AppLog.log("import", (ok ? "OK" : "FAILED at " + stage + ": " + message));
         if (ok) marker.delete();
         updateImportPanelVisibility();
         if (ok) {
@@ -315,6 +351,17 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_SAVE_LOG) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                try (InputStream in = new java.io.FileInputStream(AppLog.file());
+                     java.io.OutputStream out = getContentResolver().openOutputStream(data.getData())) {
+                    byte[] buf = new byte[16384]; int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    Toast.makeText(this, "Log guardado", Toast.LENGTH_SHORT).show();
+                } catch (Exception e) { Toast.makeText(this, "No se pudo guardar el log: " + e.getMessage(), Toast.LENGTH_LONG).show(); }
+            }
+            return;
+        }
         if (requestCode == REQUEST_ISO) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) startIsoImport(data.getData());
             else if (surfaceReady) nativeStartEngine();
@@ -516,6 +563,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        AppLog.log("lifecycle", "onPause");
         gamepadButtons = 0;
         gamepadAxisButtons = 0;
         gamepadX = 128;
@@ -526,6 +574,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        AppLog.log("lifecycle", "onDestroy");
         nativeStopEngine();
         importExecutor.shutdownNow();
         super.onDestroy();
