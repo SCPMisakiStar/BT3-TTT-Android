@@ -31,6 +31,10 @@ ANativeWindow* native_window = nullptr;
 EGLDisplay display = EGL_NO_DISPLAY;
 EGLSurface surface = EGL_NO_SURFACE;
 EGLContext context = EGL_NO_CONTEXT;
+EGLConfig egl_config = nullptr;
+std::atomic<unsigned> window_gen{0};   // bumped whenever Java hands us a different (or no) Surface
+unsigned egl_gen = 0;                  // generation the current EGLSurface was made for
+std::atomic<bool> g_paused{false};     // the game waits at the next frame boundary while the app has no Surface
 GLuint triangle_program = 0, texture_program = 0;
 GLuint triangle_vao = 0, triangle_vbo = 0;
 GLuint texture_vao = 0, texture_vbo = 0, canvas_texture = 0;
@@ -115,6 +119,7 @@ bool create_egl(ANativeWindow* window) {
     EGLConfig config=nullptr;
     EGLint count=0;
     if(eglChooseConfig(display,attrs,&config,1,&count)!=EGL_TRUE||count<1) return false;
+    egl_config=config;
     const EGLint context_attrs[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};
     context=eglCreateContext(display,config,EGL_NO_CONTEXT,context_attrs);
     if(context==EGL_NO_CONTEXT) return false;
@@ -122,6 +127,7 @@ bool create_egl(ANativeWindow* window) {
     if(surface==EGL_NO_SURFACE) return false;
     if(eglMakeCurrent(display,surface,surface,context)!=EGL_TRUE) return false;
     eglSwapInterval(display,1);
+    egl_gen=window_gen.load(std::memory_order_acquire);
 
     view_width=ANativeWindow_getWidth(window);
     view_height=ANativeWindow_getHeight(window);
@@ -210,11 +216,53 @@ Java_com_scpmisakistar_dragonlr_MainActivity_nativeSetSurface(JNIEnv* env,jclass
     ANativeWindow* next=java_surface?ANativeWindow_fromSurface(env,java_surface):nullptr;
     {
         std::lock_guard<std::mutex> lock(surface_mutex);
-        if(native_window) ANativeWindow_release(native_window);
-        native_window=next;
+        if(next==native_window){ if(next) ANativeWindow_release(next); }   // same window again (surfaceChanged): keep the EGLSurface
+        else{
+            if(native_window) ANativeWindow_release(native_window);
+            native_window=next;
+            window_gen.fetch_add(1,std::memory_order_acq_rel);
+        }
     }
     surface_ready.notify_all();
 }
+extern "C" JNIEXPORT void JNICALL
+Java_com_scpmisakistar_dragonlr_MainActivity_nativeSetPaused(JNIEnv*,jclass,jboolean paused) {
+    g_paused.store(paused==JNI_TRUE,std::memory_order_release);
+}
+
+namespace {
+// The app lost its Surface (home button, another app) and got a new one: make a fresh EGLSurface for it. The GL context and the
+// texture stay, so the game continues exactly where it was. Returns false when there is nothing to draw on right now.
+bool refresh_surface(){
+    if(display==EGL_NO_DISPLAY||context==EGL_NO_CONTEXT) return false;
+    const unsigned gen=window_gen.load(std::memory_order_acquire);
+    if(gen!=egl_gen||surface==EGL_NO_SURFACE){
+        ANativeWindow* window=nullptr;
+        {
+            std::lock_guard<std::mutex> lock(surface_mutex);
+            window=native_window;
+            if(window) ANativeWindow_acquire(window);
+        }
+        eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+        if(surface!=EGL_NO_SURFACE){ eglDestroySurface(display,surface); surface=EGL_NO_SURFACE; }
+        egl_gen=gen;
+        if(!window) return false;
+        ANativeWindow_setBuffersGeometry(window,0,0,WINDOW_FORMAT_RGBA_8888);
+        surface=eglCreateWindowSurface(display,egl_config,window,nullptr);
+        ANativeWindow_release(window);
+        if(surface==EGL_NO_SURFACE||eglMakeCurrent(display,surface,surface,context)!=EGL_TRUE){
+            __android_log_print(ANDROID_LOG_ERROR,LOG_TAG,"nueva superficie EGL: 0x%x",eglGetError());
+            surface=EGL_NO_SURFACE;
+            return false;
+        }
+        eglSwapInterval(display,1);
+        __android_log_print(ANDROID_LOG_INFO,LOG_TAG,"superficie EGL recreada");
+    }
+    EGLint w=0,h=0;
+    if(eglQuerySurface(display,surface,EGL_WIDTH,&w)&&eglQuerySurface(display,surface,EGL_HEIGHT,&h)&&w>0&&h>0){ view_width=w; view_height=h; }
+    return true;
+}
+} // namespace
 extern "C" JNIEXPORT void JNICALL
 Java_com_scpmisakistar_dragonlr_MainActivity_nativeSetTouchState(JNIEnv*,jclass,jint buttons,jint x,jint y) {
     touch_buttons.store(static_cast<uint32_t>(buttons),std::memory_order_relaxed);
@@ -261,12 +309,16 @@ int psp_window_canvas_width();
 int psp_window_canvas_height();
 
 void psp_window_paint(){
+    // paused: the whole game (one scheduler thread) waits here, at a frame boundary, until the app has a Surface again
+    while(g_paused.load(std::memory_order_acquire)&&abierta) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if(!refresh_surface()) return;
     if(display==EGL_NO_DISPLAY||surface==EGL_NO_SURFACE) return;
     glViewport(0,0,view_width,view_height);
-    glClearColor(0.035f,0.045f,0.075f,1.0f);
+    glClearColor(0.0f,0.0f,0.0f,1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     const bool has_game_frame=frame_ready.exchange(false,std::memory_order_acq_rel);
-    GLuint image_texture=external_texture;
+    // A repaint without a new game frame must show the previous one: falling back to the test triangle here made the picture flicker.
+    GLuint image_texture=canvas_texture_width>0?canvas_texture:external_texture;
     if(has_game_frame && canvas_texture){
         const int width=psp_window_canvas_width();
         const int height=psp_window_canvas_height();
@@ -290,6 +342,15 @@ void psp_window_paint(){
         }
     }
     if(image_texture&&texture_program){
+        // keep the picture's aspect ratio (black bars) instead of stretching it over the whole screen
+        int vx=0,vy=0,vw=view_width,vh=view_height;
+        if(image_texture==canvas_texture&&canvas_texture_width>0&&canvas_texture_height>0&&view_width>0&&view_height>0){
+            const long long lhs=static_cast<long long>(view_width)*canvas_texture_height;
+            const long long rhs=static_cast<long long>(view_height)*canvas_texture_width;
+            if(lhs>rhs){ vw=static_cast<int>(rhs/canvas_texture_height); vx=(view_width-vw)/2; }
+            else if(lhs<rhs){ vh=static_cast<int>(lhs/canvas_texture_width); vy=(view_height-vh)/2; }
+        }
+        glViewport(vx,vy,vw,vh);
         glUseProgram(texture_program);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D,image_texture);

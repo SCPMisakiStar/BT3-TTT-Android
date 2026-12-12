@@ -70,6 +70,7 @@ public final class MainActivity extends Activity {
     private static native void nativeSetSurface(android.view.Surface surface);
     private static native void nativeSetTouchState(int buttons, int stickX, int stickY);
     private static native void nativeSetGamepadState(int buttons, int stickX, int stickY);
+    private static native void nativeSetPaused(boolean paused);
     private static native void nativeStartEngine();
     private static native void nativeStopEngine();
     private static native String nativeGetRendererInfo();
@@ -91,7 +92,8 @@ public final class MainActivity extends Activity {
                 logDataState();
                 AppLog.log("surface", "created, game data present=" + hasRequiredGameData() + ", runtime=" + nativeRuntimeAvailable());
                 nativeSetSurface(holder.getSurface());
-                nativeStartEngine();
+                nativeSetPaused(false);
+                nativeStartEngine();   // does nothing when the game is already running (it was only paused)
                 surfaceReady = true;
                 refreshRendererInfo();
             }
@@ -102,7 +104,8 @@ public final class MainActivity extends Activity {
             @Override public void surfaceDestroyed(SurfaceHolder holder) {
                 AppLog.log("surface", "destroyed");
                 surfaceReady = false;
-                nativeStopEngine();
+                // the game keeps its state (the runtime cannot be started twice in one process): pause it and let it go on when the Surface returns
+                nativeSetPaused(true);
                 nativeSetSurface(null);
             }
         });
@@ -550,83 +553,159 @@ public final class MainActivity extends Activity {
         nativeStopEngine();
         importExecutor.shutdownNow();
         super.onDestroy();
+        // The recompiled game cannot be started a second time inside the same process, so leaving the app ends the process
+        // (unless the importer is still running in its foreground service).
+        if (isFinishing() && !ImportService.running) android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     private int dp(float value) {
         return (int)(value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
+    // On-screen PSP controls: D-pad above an analog nub on the left (like the console), face buttons on the right, visible L/R.
+    // The nub is proportional (not digital) and keeps its finger even when it slides out of the circle; buttons can be slid between.
     private static final class TouchControlsView extends View {
         private static final int SELECT=0x0001, START=0x0008, UP=0x0010, RIGHT=0x0020,
                 DOWN=0x0040, LEFT=0x0080, L=0x0100, R=0x0200,
                 TRIANGLE=0x1000, CIRCLE=0x2000, CROSS=0x4000, SQUARE=0x8000;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF rectL = new android.graphics.RectF(), rectR = new android.graphics.RectF(),
+                rectSelect = new android.graphics.RectF(), rectStart = new android.graphics.RectF();
+        private final android.graphics.Path path = new android.graphics.Path();
+        private float s, stickCx, stickCy, stickR, dpadCx, dpadCy, dpadR, faceCx, faceCy, faceD, faceR;
+        private int stickPointer = -1;
+        private float stickVx, stickVy;
+        private int shown, lastSent;
 
-        TouchControlsView(Context context) { super(context); }
+        TouchControlsView(Context context) { super(context); setHapticFeedbackEnabled(true); }
+
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            s = Math.min(w, h);
+            stickCx = 0.25f*s; stickCy = h-0.20f*s; stickR = 0.15f*s;
+            dpadCx = 0.25f*s; dpadCy = h-0.58f*s; dpadR = 0.14f*s;
+            faceCx = w-0.26f*s; faceCy = h-0.38f*s; faceD = 0.115f*s; faceR = 0.078f*s;
+            rectL.set(0.03f*s, 0.03f*s, 0.29f*s, 0.15f*s);
+            rectR.set(w-0.29f*s, 0.03f*s, w-0.03f*s, 0.15f*s);
+            rectSelect.set(w/2f-0.19f*s, h-0.11f*s, w/2f-0.03f*s, h-0.03f*s);
+            rectStart.set(w/2f+0.03f*s, h-0.11f*s, w/2f+0.19f*s, h-0.03f*s);
+        }
+
+        private void fill(Canvas c, boolean on, int color) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor((on ? 0xB0 : 0x48) << 24 | (color & 0xFFFFFF));
+        }
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float r = Math.min(getWidth(), getHeight()) * 0.055f;
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x55FFFFFF);
-            circle(canvas,getWidth()*0.19f,getHeight()*0.72f,r*1.35f);
-            circle(canvas,getWidth()*0.81f,getHeight()*0.69f,r*1.35f);
-            circle(canvas,getWidth()*0.72f,getHeight()*0.59f,r);
-            circle(canvas,getWidth()*0.90f,getHeight()*0.59f,r);
-            circle(canvas,getWidth()*0.81f,getHeight()*0.49f,r);
-            circle(canvas,getWidth()*0.81f,getHeight()*0.79f,r);
-            paint.setColor(0xAAFFFFFF);
-            paint.setTextSize(r*0.65f);
-            paint.setTextAlign(Paint.Align.CENTER);
-            canvas.drawText("△",getWidth()*0.81f,getHeight()*0.49f+r*0.22f,paint);
-            canvas.drawText("○",getWidth()*0.90f,getHeight()*0.59f+r*0.22f,paint);
-            canvas.drawText("×",getWidth()*0.81f,getHeight()*0.79f+r*0.22f,paint);
-            canvas.drawText("□",getWidth()*0.72f,getHeight()*0.59f+r*0.22f,paint);
-            canvas.drawText("SELECT",getWidth()*0.40f,getHeight()*0.91f,paint);
-            canvas.drawText("START",getWidth()*0.60f,getHeight()*0.91f,paint);
+            if (s <= 0) return;
+            // D-pad: plus shape
+            float a = dpadR*0.36f;
+            for (int k = 0; k < 4; k++) {
+                int m = k==0?UP:k==1?RIGHT:k==2?DOWN:LEFT;
+                fill(canvas, (shown & m)!=0, 0xFFFFFF);
+                float x0=dpadCx-a, x1=dpadCx+a, y0=dpadCy-a, y1=dpadCy+a;
+                if (k==0) y0=dpadCy-dpadR; else if (k==1) x1=dpadCx+dpadR; else if (k==2) y1=dpadCy+dpadR; else x0=dpadCx-dpadR;
+                canvas.drawRoundRect(x0, y0, x1, y1, a*0.5f, a*0.5f, paint);
+            }
+            // analog nub
+            fill(canvas, stickPointer>=0, 0xFFFFFF);
+            paint.setAlpha(0x30);
+            canvas.drawCircle(stickCx, stickCy, stickR, paint);
+            fill(canvas, stickPointer>=0, 0xFFFFFF);
+            canvas.drawCircle(stickCx+stickVx*stickR*0.8f, stickCy+stickVy*stickR*0.8f, stickR*0.45f, paint);
+            // face buttons with PSP symbols
+            face(canvas, faceCx, faceCy-faceD, TRIANGLE, 0x4CD964, 0);
+            face(canvas, faceCx+faceD, faceCy, CIRCLE, 0xFF5A5A, 1);
+            face(canvas, faceCx, faceCy+faceD, CROSS, 0x5AA0FF, 2);
+            face(canvas, faceCx-faceD, faceCy, SQUARE, 0xFF8FD0, 3);
+            // shoulders and system buttons
+            pill(canvas, rectL, (shown&L)!=0, "L");
+            pill(canvas, rectR, (shown&R)!=0, "R");
+            pill(canvas, rectSelect, (shown&SELECT)!=0, "SELECT");
+            pill(canvas, rectStart, (shown&START)!=0, "START");
         }
 
-        private void circle(Canvas c,float x,float y,float r){c.drawCircle(x,y,r,paint);}
+        private void pill(Canvas c, android.graphics.RectF r, boolean on, String label) {
+            fill(c, on, 0xFFFFFF);
+            c.drawRoundRect(r, r.height()*0.5f, r.height()*0.5f, paint);
+            paint.setColor(0xDDFFFFFF);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTextSize(r.height()*0.46f);
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            c.drawText(label, r.centerX(), r.centerY()+paint.getTextSize()*0.35f, paint);
+        }
 
-        @Override public boolean onTouchEvent(MotionEvent event) {
-            int action=event.getActionMasked();
-            if(action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_UP){
-                nativeSetTouchState(0,128,128);
+        private void face(Canvas c, float x, float y, int mask, int color, int shape) {
+            boolean on = (shown & mask) != 0;
+            fill(c, on, 0xFFFFFF);
+            c.drawCircle(x, y, faceR, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(faceR*0.16f);
+            paint.setColor(0xFF000000 | color);
+            float q = faceR*0.46f;
+            if (shape==0) { path.reset(); path.moveTo(x, y-q); path.lineTo(x+q*1.05f, y+q*0.8f); path.lineTo(x-q*1.05f, y+q*0.8f); path.close(); c.drawPath(path, paint); }
+            else if (shape==1) c.drawCircle(x, y, q, paint);
+            else if (shape==2) { c.drawLine(x-q, y-q, x+q, y+q, paint); c.drawLine(x-q, y+q, x+q, y-q, paint); }
+            else c.drawRect(x-q, y-q, x+q, y+q, paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        private int hitDpad(float x, float y) {
+            float dx=x-dpadCx, dy=y-dpadCy, d=(float)Math.hypot(dx, dy);
+            if (d > dpadR*1.25f || d < dpadR*0.12f) return 0;
+            int m = 0;
+            if (Math.abs(dx) > d*0.38f) m |= dx<0 ? LEFT : RIGHT;
+            if (Math.abs(dy) > d*0.38f) m |= dy<0 ? UP : DOWN;
+            return m;
+        }
+
+        private int hitFace(float x, float y) {
+            float[][] c = {{faceCx, faceCy-faceD}, {faceCx+faceD, faceCy}, {faceCx, faceCy+faceD}, {faceCx-faceD, faceCy}};
+            int[] masks = {TRIANGLE, CIRCLE, CROSS, SQUARE};
+            int m = 0;
+            float lim = faceR*1.05f;   // between two neighbours both are pressed (combos like circle+cross)
+            for (int k = 0; k < 4; k++) if (Math.hypot(x-c[k][0], y-c[k][1]) < lim) m |= masks[k];
+            return m;
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            int action = e.getActionMasked();
+            if (action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_UP) {
+                stickPointer = -1; stickVx = stickVy = 0; shown = 0; lastSent = 0;
+                nativeSetTouchState(0, 128, 128);
                 invalidate();
                 return true;
             }
-            int buttons=0, sx=128, sy=128;
-            int skip=action==MotionEvent.ACTION_POINTER_UP?event.getActionIndex():-1;
-            for(int i=0;i<event.getPointerCount();i++){
-                if(i==skip) continue;
-                float x=event.getX(i)/Math.max(1,getWidth());
-                float y=event.getY(i)/Math.max(1,getHeight());
-                if(x<0.40f&&y>0.48f){
-                    float dx=x-0.19f,dy=y-0.72f;
-                    if(Math.abs(dx)>Math.abs(dy)){
-                        if(dx< -0.035f){buttons|=LEFT;sx=0;}
-                        else if(dx>0.035f){buttons|=RIGHT;sx=255;}
-                    }else{
-                        if(dy< -0.035f){buttons|=UP;sy=0;}
-                        else if(dy>0.035f){buttons|=DOWN;sy=255;}
-                    }
-                }
-                if(x>0.60f&&y>0.40f){
-                    float[][] centers={{0.81f,0.49f},{0.90f,0.59f},{0.81f,0.79f},{0.72f,0.59f}};
-                    int[] masks={TRIANGLE,CIRCLE,CROSS,SQUARE};
-                    float best=0.095f*0.095f; int selected=0;
-                    for(int k=0;k<centers.length;k++){
-                        float dx=x-centers[k][0],dy=y-centers[k][1],d=dx*dx+dy*dy;
-                        if(d<best){best=d;selected=masks[k];}
-                    }
-                    buttons|=selected;
-                }
-                if(y>0.84f&&x>0.32f&&x<0.50f)buttons|=SELECT;
-                if(y>0.84f&&x>=0.50f&&x<0.68f)buttons|=START;
-                if(y<0.22f&&x<0.28f)buttons|=L;
-                if(y<0.22f&&x>0.72f)buttons|=R;
+            if (action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_POINTER_DOWN) {
+                int i = e.getActionIndex();
+                if (stickPointer < 0 && Math.hypot(e.getX(i)-stickCx, e.getY(i)-stickCy) < stickR*1.5f) stickPointer = e.getPointerId(i);
             }
-            nativeSetTouchState(buttons,sx,sy);
+            int skip = -1;
+            if (action==MotionEvent.ACTION_POINTER_UP) {
+                skip = e.getActionIndex();
+                if (e.getPointerId(skip) == stickPointer) { stickPointer = -1; stickVx = stickVy = 0; }
+            }
+            int buttons = 0, sx = 128, sy = 128;
+            for (int i = 0; i < e.getPointerCount(); i++) {
+                if (i == skip) continue;
+                float x = e.getX(i), y = e.getY(i);
+                if (e.getPointerId(i) == stickPointer) {
+                    float dx = (x-stickCx)/stickR, dy = (y-stickCy)/stickR, d = (float)Math.hypot(dx, dy);
+                    if (d > 1f) { dx /= d; dy /= d; d = 1f; }
+                    stickVx = dx; stickVy = dy;
+                    if (d > 0.14f) { sx = 128+Math.round(dx*127f); sy = 128+Math.round(dy*127f); }
+                    continue;
+                }
+                buttons |= hitDpad(x, y) | hitFace(x, y);
+                if (rectL.contains(x, y)) buttons |= L;
+                if (rectR.contains(x, y)) buttons |= R;
+                if (rectSelect.contains(x, y)) buttons |= SELECT;
+                if (rectStart.contains(x, y)) buttons |= START;
+            }
+            if ((buttons & ~lastSent) != 0) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            lastSent = buttons;
+            shown = buttons;
+            nativeSetTouchState(buttons, sx, sy);
             invalidate();
             return true;
         }

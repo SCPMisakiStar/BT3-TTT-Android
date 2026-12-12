@@ -2,6 +2,11 @@ cmake_minimum_required(VERSION 3.22.1)
 
 project(dragonlr_android LANGUAGES C CXX)
 
+# The APK is a "debug" variant (applicationIdSuffix .debug), and AGP then builds the native code with -O0: the CPU rasterizer,
+# the scheduler and the ATRAC3 decoder ran ~10x slower than they should (6 fps in the user's log). Optimise every config.
+set(CMAKE_C_FLAGS_DEBUG "-O2 -g0 -DNDEBUG" CACHE STRING "" FORCE)
+set(CMAKE_CXX_FLAGS_DEBUG "-O2 -g0 -DNDEBUG" CACHE STRING "" FORCE)
+
 set(DRAGONLR_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../../../")
 set(RUNTIME_DIR "${DRAGONLR_ROOT}/runtime")
 # generated/src is made locally from the user's own ISO (tools/android_prepare.py, run by the Gradle task prepareTttData) and is git-ignored
