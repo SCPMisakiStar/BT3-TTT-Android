@@ -95,7 +95,21 @@ def compilar_propio():
     return exe
 
 
+# en Android el decodificador es una biblioteca nativa ya cargada (TTT_AT3_LIB), llamada en el mismo proceso
+def biblioteca_nativa():
+    nombre = os.environ.get('TTT_AT3_LIB')
+    if not nombre:
+        return None
+    import ctypes
+    f = ctypes.CDLL(nombre).ttt_at3_convertir
+    f.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+    f.restype = ctypes.c_int
+    return f
+
+
 def buscar_decodificador(ruta):
+    if not ruta and os.environ.get('TTT_AT3_LIB'):
+        return 'ctypes:' + os.environ['TTT_AT3_LIB']
     if not ruta:
         return compilar_propio()
     p = ruta if os.path.isfile(ruta) else shutil.which(ruta)
@@ -107,6 +121,11 @@ def buscar_decodificador(ruta):
 
 
 def decodificar(dec, ruta, d, musica, salida):
+    if dec.startswith('ctypes:'):
+        r = biblioteca_nativa()(os.fsencode(ruta), os.fsencode(salida), 1 if musica else 0)
+        if r or not os.path.isfile(salida) or os.path.getsize(salida) < 64:
+            return 'el decodificador nativo devolvio %d' % r
+        return None
     nombre = os.path.basename(dec).lower()
     tmp = None
     try:

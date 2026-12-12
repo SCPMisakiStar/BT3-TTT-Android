@@ -84,6 +84,8 @@ public final class ImportService extends Service {
                 ebootPath = eboot.getAbsolutePath();
             } catch (IOException none) { /* public builds have none */ }
 
+            System.loadLibrary("at3conv");   // the importer calls this ATRAC3 decoder through ctypes (no compiler on Android)
+            Os.setenv("TTT_AT3_LIB", "libat3conv.so", true);
             if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
             final ImportProgress cb = (s, i, c, f, t) -> {
                 stage = s; index = i; count = c; fraction = f; text = t == null ? "" : t;

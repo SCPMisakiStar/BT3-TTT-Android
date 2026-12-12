@@ -13,7 +13,8 @@
 static void escribir_u32(FILE* f, uint32_t v) { fwrite(&v, 4, 1, f); }
 static void escribir_u16(FILE* f, uint16_t v) { fwrite(&v, 2, 1, f); }
 
-int main(int argc, char** argv) {
+// argv: [prog, entrada, salida, modo?]; lo usan el ejecutable y la biblioteca (Android no puede compilar ni ejecutar nada)
+static int convertir(int argc, const char** argv) {
     if (argc < 3) { printf("uso: at3_a_wav <entrada> <salida.wav> [musica|voz]\n"); return 2; }
     FILE* e = fopen(argv[1], "rb");
     if (!e) { printf("no puedo abrir %s\n", argv[1]); return 1; }
@@ -64,3 +65,12 @@ int main(int argc, char** argv) {
     if (errores) printf("%s: %ld tramas con error de %ld\n", argv[1], errores, tramas);
     return errores == tramas ? 1 : 0;
 }
+
+#ifdef AT3_LIB
+extern "C" int ttt_at3_convertir(const char* entrada, const char* salida, int musica) {
+    const char* a[4] = {"at3", entrada, salida, musica ? "musica" : "voz"};
+    return convertir(4, a);
+}
+#else
+int main(int argc, char** argv) { return convertir(argc, (const char**)argv); }
+#endif

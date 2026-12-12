@@ -14,6 +14,11 @@ add_library(dragonlr_android SHARED
     "${RUNTIME_DIR}/ui/window_android.cpp"
 )
 
+# ATRAC3 decoder used by the importer (Android cannot compile or run helper programs)
+add_library(at3conv SHARED at3conv.cpp)
+target_compile_features(at3conv PRIVATE cxx_std_17)
+target_include_directories(at3conv PRIVATE "${RUNTIME_DIR}")
+
 target_compile_features(dragonlr_android PRIVATE cxx_std_17)
 target_include_directories(dragonlr_android PRIVATE "${RUNTIME_DIR}")
 
