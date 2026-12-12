@@ -39,6 +39,7 @@ if(EXISTS "${GENERATED_DIR}/game_data.cpp" AND EXISTS "${GENERATED_DIR}/tablas.c
     target_compile_definitions(juice_static PRIVATE JUICE_STATIC NO_SERVER)
     target_compile_options(juice_static PRIVATE -O2 -w)
     target_link_libraries(dragonlr_android PRIVATE juice_static)
+    target_link_options(dragonlr_android PRIVATE -Wl,--error-limit=0)   # (list every missing symbol at once)
     # the generated game code is huge: -O1 like the desktop build (half the compile time)
     set_source_files_properties(${GAME_GENERATED_SOURCES} PROPERTIES COMPILE_OPTIONS "-O1")
     if(TTT_GLES_RASTER)
