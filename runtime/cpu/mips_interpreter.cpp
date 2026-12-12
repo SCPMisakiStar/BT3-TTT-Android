@@ -224,11 +224,53 @@ bool MipsInterpreter::execute(uint32_t w, uint32_t pc) {
             if (rs == 0) { wr(rt, 0); return true; }                        // MFC0
             if (rs == 4) return true;                                       // MTC0 ignored in first pass
             break;
-        case 0x11:                                                           // COP1 transfer/control
-            if (rs == 0) { wr(rt, c_.f[rd].u); return true; }
-            if (rs == 2) { wr(rt, rd == 31 ? c_.fcr31 : 0); return true; }
-            if (rs == 4) { c_.f[rd].u = b; return true; }
-            if (rs == 6) { if (rd == 31) { c_.fcr31 = b; c_.fcc = (b & 0x00800000u) != 0; } return true; }
+        case 0x11:                                                           // COP1 / Allegrex FPU
+            if (rs == 0) { wr(rt, c_.f[rd].u); return true; }                // mfc1
+            if (rs == 2) { wr(rt, psp_cfc1(c_, rd)); return true; }          // cfc1
+            if (rs == 4) { c_.f[rd].u = b; return true; }                    // mtc1
+            if (rs == 6) { psp_ctc1(c_, rd, b); return true; }               // ctc1
+            if (rs == 8) {                                                   // bc1f/t/fl/tl
+                const unsigned kind = rt & 3u;
+                const bool take = (kind & 1u) ? c_.fcc : !c_.fcc;
+                branch(take, kind >= 2u);
+                return true;
+            }
+            if (rs == 16) {                                                  // fmt S
+                const unsigned fs = rd, fd = sa, ft = rt;
+                const float x = c_.f[fs].f, y = c_.f[ft].f;
+                switch (fn) {
+                    case 0x00: c_.f[fd].f = x + y; return true;              // add.s
+                    case 0x01: c_.f[fd].f = x - y; return true;              // sub.s
+                    case 0x02: c_.f[fd].f = x * y; return true;              // mul.s
+                    case 0x03: c_.f[fd].f = x / y; return true;              // div.s
+                    case 0x04: c_.f[fd].f = std::sqrt(x); return true;       // sqrt.s
+                    case 0x05: c_.f[fd].f = std::fabs(x); return true;       // abs.s
+                    case 0x06: c_.f[fd].f = x; return true;                 // mov.s
+                    case 0x07: c_.f[fd].f = -x; return true;                // neg.s
+                    case 0x0C: c_.f[fd].i = psp_fcvt_R(x); return true;      // round.w.s
+                    case 0x0D: c_.f[fd].i = psp_fcvt_T(x); return true;      // trunc.w.s
+                    case 0x0E: c_.f[fd].i = psp_fcvt_C(x); return true;      // ceil.w.s
+                    case 0x0F: c_.f[fd].i = psp_fcvt_F(x); return true;      // floor.w.s
+                    case 0x20: c_.f[fd].f = x; return true;                 // cvt.s.s
+                    case 0x24: c_.f[fd].i = psp_fcvt_R(x); return true;      // cvt.w.s
+                    default:
+                        if (fn >= 0x30) {
+                            const bool unordered = psp_nan(x, y);
+                            const bool equal = !unordered && x == y;
+                            const bool less = !unordered && x < y;
+                            const unsigned cond = fn & 15u;
+                            const bool result =
+                                (cond & 1u ? unordered : false) ||
+                                (cond & 2u ? equal : false) ||
+                                (cond & 4u ? less : false) ||
+                                (cond & 8u ? unordered : false);
+                            c_.fcc = result;
+                            c_.fcr31 = (c_.fcr31 & ~0x00800000u) | (result ? 0x00800000u : 0u);
+                            return true;
+                        }
+                        break;
+                }
+            }
             break;
         case 0x31: c_.f[rt].u = psp_l32(a + simm); return true;            // LWC1
         case 0x39: psp_s32(a + simm, c_.f[rt].u); return true;             // SWC1
