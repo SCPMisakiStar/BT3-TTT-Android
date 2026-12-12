@@ -47,3 +47,4 @@ google-services.json
 EBOOT.*
 __pycache__/
 *.pyc
+/android/app/src/main/assets/private/

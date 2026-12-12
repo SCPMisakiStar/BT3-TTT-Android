@@ -26,6 +26,14 @@ import android.util.Log;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.Toast;
+import android.app.AlertDialog;
+import android.os.ParcelFileDescriptor;
+import android.system.Os;
+import android.system.OsConstants;
+import com.chaquo.python.PyObject;
+import com.chaquo.python.Python;
+import com.chaquo.python.android.AndroidPlatform;
+import java.util.Map;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -45,6 +53,12 @@ public final class MainActivity extends Activity {
     private final ExecutorService importExecutor = Executors.newSingleThreadExecutor();
     private static final int REQUEST_GAME_FOLDER = 1001;
     private static final int REQUEST_ASSETS_FOLDER = 1002;
+    private static final int REQUEST_ISO = 1003;
+    private static final long NEEDED_FREE_BYTES = 4L << 30;   // ISO is read in place; ~2 GB of assets + game + working space
+    private volatile boolean importing;
+
+    /** Called from the embedded Python (tools/android_import.py). */
+    public interface ImportProgress { void onProgress(String stage, int index, int count, double fraction, String text); }
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean surfaceReady;
     private int gamepadButtons;
@@ -114,8 +128,16 @@ public final class MainActivity extends Activity {
         Button importAssets = new Button(this);
         importAssets.setText("Importar assets/");
         importAssets.setOnClickListener(view -> chooseImportFolder(REQUEST_ASSETS_FOLDER));
-        importPanel.addView(importGame);
+        Button importIso = new Button(this);
+        importIso.setText("Importar ISO");
+        importIso.setOnClickListener(view -> chooseIso());
+        Button deleteData = new Button(this);
+        deleteData.setText("Borrar datos");
+        deleteData.setOnClickListener(view -> confirmDeleteData());
+        importPanel.addView(importIso);
+        importPanel.addView(importGame);   // advanced: folders already prepared elsewhere
         importPanel.addView(importAssets);
+        importPanel.addView(deleteData);
         FrameLayout.LayoutParams importParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -127,12 +149,19 @@ public final class MainActivity extends Activity {
 
     private void copyBundledSupportAssets() {
         File appRoot = new File(getFilesDir(), "DragonLR");
-        File marker = new File(appRoot, ".support-assets-v1");
+        long stamp = 0;
+        try { stamp = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime; } catch (Exception ignored) { }
+        File marker = new File(appRoot, ".support-assets-" + stamp);
         if (marker.exists()) return;
         try {
-            copyAssetTree("games/ttt", new File(appRoot, "games/ttt"));
             if (!appRoot.exists() && !appRoot.mkdirs())
                 throw new IOException("No se pudo crear el directorio privado de DragonLR");
+            // code folders are replaced on every app update (never user data: game/, assets/, mods stay untouched)
+            for (String dir : new String[]{"tools", "recompiler", "patchers"}) deleteRecursively(new File(appRoot, dir));
+            copyAssetTree("importer", appRoot, true);
+            copyAssetTree("games/ttt", new File(appRoot, "games/ttt"), true);
+            File[] old = appRoot.listFiles((d, n) -> n.startsWith(".support-assets-"));
+            if (old != null) for (File f : old) f.delete();
             if (!marker.createNewFile() && !marker.exists())
                 throw new IOException("No se pudo crear el marcador de recursos");
         } catch (IOException error) {
@@ -140,17 +169,19 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void copyAssetTree(String assetPath, File destination) throws IOException {
+    private void copyAssetTree(String assetPath, File destination) throws IOException { copyAssetTree(assetPath, destination, false); }
+
+    private void copyAssetTree(String assetPath, File destination, boolean overwrite) throws IOException {
         String[] children = getAssets().list(assetPath);
         if (children != null && children.length > 0) {
             if (!destination.exists() && !destination.mkdirs())
                 throw new IOException("No se pudo crear " + destination);
             for (String child : children)
-                copyAssetTree(assetPath + "/" + child, new File(destination, child));
+                copyAssetTree(assetPath + "/" + child, new File(destination, child), overwrite);
             return;
         }
 
-        if (destination.exists()) return;
+        if (destination.exists() && !overwrite) return;
         File parent = destination.getParentFile();
         if (parent != null && !parent.exists() && !parent.mkdirs())
             throw new IOException("No se pudo crear " + parent);
@@ -174,6 +205,106 @@ public final class MainActivity extends Activity {
                 new File(root, "assets/Packfile").isDirectory();
     }
 
+    // ---- Import straight from the user's own ISO (local only: nothing leaves the device) ----
+    private void chooseIso() {
+        if (importing) return;
+        nativeStopEngine();
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivityForResult(intent, REQUEST_ISO);
+    }
+
+    private void startIsoImport(Uri isoUri) {
+        File appRoot = new File(getFilesDir(), "DragonLR");
+        if (appRoot.getUsableSpace() < NEEDED_FREE_BYTES) {
+            showImportError("Espacio insuficiente",
+                    String.format("Hacen falta unos %d GB libres y hay %.1f GB.", NEEDED_FREE_BYTES >> 30, appRoot.getUsableSpace() / 1073741824.0));
+            return;
+        }
+        importing = true;
+        File marker = new File(appRoot, ".import-in-progress");
+        try { marker.createNewFile(); } catch (IOException ignored) { }
+        rendererStatus.setText("Preparando la importación…");
+        importExecutor.execute(() -> {
+            ParcelFileDescriptor pfd = null;
+            File copy = null;
+            try {
+                pfd = getContentResolver().openFileDescriptor(isoUri, "r");
+                if (pfd == null) throw new IOException("No se pudo abrir la ISO seleccionada");
+                String isoPath = "/proc/self/fd/" + pfd.getFd();
+                try { Os.lseek(pfd.getFileDescriptor(), 0, OsConstants.SEEK_END); Os.lseek(pfd.getFileDescriptor(), 0, OsConstants.SEEK_SET); }
+                catch (Exception notSeekable) {   // cloud/streamed provider: a private temporary copy is needed
+                    copy = new File(getCacheDir(), "import.iso");
+                    copyDocumentFile(isoUri, copy);
+                    isoPath = copy.getAbsolutePath();
+                }
+                File eboot = new File(appRoot, "private/EBOOT.elf");
+                String ebootPath = "";
+                try {   // private builds carry the decrypted EBOOT of the owner's game as an asset
+                    copyAssetTree("private/EBOOT.elf", eboot, true);
+                    if (eboot.isFile()) ebootPath = eboot.getAbsolutePath();
+                } catch (IOException none) { /* public builds have none */ }
+
+                if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
+                final ImportProgress cb = (stage, index, count, fraction, text) -> runOnUiThread(() -> {
+                    String pct = fraction >= 0 ? String.format(" %d%%", Math.round(fraction * 100)) : "";
+                    rendererStatus.setText(String.format("Importando (%d/%d) %s%s\n%s", index, count, stage, pct, text == null ? "" : text));
+                });
+                PyObject entry = Python.getInstance().getModule("dragonlr_entry");
+                Map<PyObject, PyObject> result = entry.callAttr("run", isoPath, appRoot.getAbsolutePath(), ebootPath, cb).asMap();
+                boolean ok = false; String message = "", stage = "";
+                for (Map.Entry<PyObject, PyObject> e : result.entrySet()) {
+                    String k = e.getKey().toString();
+                    if (k.equals("ok")) ok = e.getValue().toBoolean();
+                    else if (k.equals("message")) message = e.getValue().toString();
+                    else if (k.equals("stage")) stage = e.getValue().toString();
+                }
+                final boolean fok = ok; final String fmsg = message, fstage = stage;
+                runOnUiThread(() -> finishIsoImport(fok, fstage, fmsg, marker));
+            } catch (Throwable error) {
+                Log.e("DragonLR", "Error importando la ISO", error);
+                runOnUiThread(() -> finishIsoImport(false, "app", String.valueOf(error.getMessage() != null ? error.getMessage() : error), marker));
+            } finally {
+                if (pfd != null) try { pfd.close(); } catch (IOException ignored) { }
+                if (copy != null) copy.delete();
+            }
+        });
+    }
+
+    private void finishIsoImport(boolean ok, String stage, String message, File marker) {
+        importing = false;
+        if (ok) marker.delete();
+        updateImportPanelVisibility();
+        if (ok) {
+            rendererStatus.setText("Datos listos. Iniciando DragonLR…");
+            if (surfaceReady) nativeStartEngine();
+            refreshRendererInfo();
+        } else {
+            rendererStatus.setText("La importación falló en «" + stage + "». Se puede reintentar: se reanuda desde cero sin tocar tu ISO.");
+            showImportError("Error al importar (" + stage + ")", message);
+            if (surfaceReady) nativeStartEngine();
+        }
+    }
+
+    private void showImportError(String title, String message) {
+        new AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("Cerrar", null).show();
+        if (surfaceReady) nativeStartEngine();
+    }
+
+    private void confirmDeleteData() {
+        new AlertDialog.Builder(this).setTitle("Borrar datos importados")
+                .setMessage("Se borran game/ y assets/ preparados (no tu ISO). Las modificaciones guardadas fuera de assets/ se conservan.")
+                .setPositiveButton("Borrar", (d, w) -> importExecutor.execute(() -> {
+                    File root = new File(getFilesDir(), "DragonLR");
+                    deleteRecursively(new File(root, "game"));
+                    deleteRecursively(new File(root, "assets"));
+                    deleteRecursively(new File(root, "private"));
+                    runOnUiThread(() -> { updateImportPanelVisibility(); rendererStatus.setText("Datos borrados."); });
+                })).setNegativeButton("Cancelar", null).show();
+    }
+
     private void chooseImportFolder(int requestCode) {
         nativeStopEngine();
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
@@ -184,6 +315,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_ISO) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) startIsoImport(data.getData());
+            else if (surfaceReady) nativeStartEngine();
+            return;
+        }
         if (requestCode != REQUEST_GAME_FOLDER && requestCode != REQUEST_ASSETS_FOLDER) return;
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
             if (surfaceReady) nativeStartEngine();

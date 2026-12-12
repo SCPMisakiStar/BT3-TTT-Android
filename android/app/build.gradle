@@ -1,5 +1,6 @@
 plugins {
     id "com.android.application"
+    id "com.chaquo.python"
 }
 
 def dragonlrRepoRoot = rootProject.projectDir.parentFile
@@ -25,6 +26,12 @@ android {
 
         ndk {
             abiFilters "arm64-v8a"
+        }
+
+        // Embedded Python: runs tools/android_import.py (ISO validation, patches, asset extraction) on the phone. Standard library only.
+        python {
+            version "3.12"
+            buildPython "python3"
         }
 
         externalNativeBuild {
@@ -61,6 +68,15 @@ tasks.register("copyDragonLRSupportAssets", Copy) {
     into(new File(dragonlrSupportAssets, "games/ttt"))
 }
 
+// The importer's own scripts travel inside the APK (small, no game data) and are unpacked to the app's private storage.
+tasks.register("copyDragonLRImporterSources", Copy) {
+    from(dragonlrRepoRoot) {
+        include "tools/**", "recompiler/**", "patchers/**"
+        exclude "**/__pycache__/**", "**/*.pyc"
+    }
+    into(new File(dragonlrSupportAssets, "importer"))
+}
+
 // The recompiled game (generated/src) comes from the user's own ISO and is never committed. When the ISO is given
 // (-Pttt.iso=..., ttt.iso in local.properties, or TTT_ISO) the build makes it here, before CMake compiles it; without an ISO
 // nothing runs and CMake builds the test shell (this is what CI does).
@@ -80,5 +96,5 @@ tasks.register("prepareTttData", Exec) {
 }
 
 tasks.named("preBuild").configure {
-    dependsOn("copyDragonLRSupportAssets", "prepareTttData")
+    dependsOn("copyDragonLRSupportAssets", "copyDragonLRImporterSources", "prepareTttData")
 }

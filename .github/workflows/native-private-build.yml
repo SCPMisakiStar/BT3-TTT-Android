@@ -5,7 +5,7 @@ name: Native TTT build (PRIVATE repo only)
 # Setup (all from a phone): fork/import this branch into a PRIVATE repo, create a release there with two files:
 #   any *.iso     your own dump of ULUS10537
 #   any *EBOOT*   the decrypted EBOOT (ELF; e.g. PPSSPP's dump), only needed because the disc's own EBOOT is encrypted
-# then run this workflow with that release tag. Outputs are private workflow artifacts (7 days).
+# then run this workflow with that release tag. The APK is a private artifact (7 days); game/assets are prepared on the phone from the ISO.
 on:
   workflow_dispatch:
     inputs:
@@ -52,8 +52,12 @@ jobs:
           head -c 4 "$EB" | od -An -c | grep -q 'E   L   F' || { echo "::error::the EBOOT in the release is not a decrypted ELF (needs the dump from PPSSPP)"; exit 1; }
       - name: Patch, analyse, generate C++ and extract assets
         run: |
-          python3 tools/android_prepare.py --iso "$TTT_ISO_FILE" --eboot "$TTT_EBOOT_FILE" --assets
+          python3 tools/android_prepare.py --iso "$TTT_ISO_FILE" --eboot "$TTT_EBOOT_FILE"
           ls generated/src | wc -l
+      - name: Put the owner's decrypted EBOOT inside this PRIVATE APK (the app imports the ISO on the phone; no 2 GB data package)
+        run: |
+          mkdir -p android/app/src/main/assets/private
+          cp "$TTT_EBOOT_FILE" android/app/src/main/assets/private/EBOOT.elf
       - name: Build the native APK
         working-directory: android
         run: gradle --no-daemon --stacktrace assembleDebug
@@ -62,17 +66,8 @@ jobs:
           f=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)
           unzip -p "$f" lib/arm64-v8a/libdragonlr_android.so | wc -c
           unzip -p "$f" lib/arm64-v8a/libdragonlr_android.so | strings | grep -c "llamada no resuelta" || true
-      - name: Pack assets
-        run: |
-          mkdir -p "$RUNNER_TEMP/out"
-          (cd . && zip -qr "$RUNNER_TEMP/out/DragonLR-data.zip" game assets)
       - uses: actions/upload-artifact@v4
         with:
           name: DragonLR-native-apk
           path: android/app/build/outputs/apk/debug/*.apk
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        with:
-          name: DragonLR-data-game-assets
-          path: ${{ runner.temp }}/out/DragonLR-data.zip
           retention-days: 7
