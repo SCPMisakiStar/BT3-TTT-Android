@@ -48,7 +48,6 @@ jobs:
           ls generated/src
       - name: Compile and link the native library (OpenGL ES rasterizer off)
         id: link
-        continue-on-error: true
         working-directory: android
         shell: bash
         run: |
@@ -58,4 +57,4 @@ jobs:
         if: always()
         run: |
           grep -E "error:|undefined (symbol|reference)|ld.lld: error" "$RUNNER_TEMP/link.log" | sed -E 's/^[^ ]*:[0-9]+:[0-9]+: //' | sort | uniq -c | sort -rn | head -60 || true
-          echo "link step outcome: ${{ steps.link.outcome }}"
+          echo "The Android native link step must pass for this workflow to succeed."
