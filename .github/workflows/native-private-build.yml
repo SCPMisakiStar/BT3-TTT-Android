@@ -1,0 +1,75 @@
+name: Native TTT build (PRIVATE repo only)
+
+# Builds the fully native APK (static recompilation -> C++ -> NDK ARM64) from YOUR OWN game files.
+# It refuses to run in a public repository: the generated C++ and the assets are derived from a commercial game and must never be public.
+# Setup (all from a phone): fork/import this branch into a PRIVATE repo, create a release there with two files:
+#   game.iso      your own dump of ULUS10537
+#   EBOOT.elf     the decrypted EBOOT (e.g. PPSSPP's dump), only needed because the disc's own EBOOT is encrypted
+# then run this workflow with that release tag. Outputs are private workflow artifacts (7 days).
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Tag of the private release that holds game.iso and EBOOT.elf
+        required: true
+        default: game-data
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Generate, compile and package (private)
+    if: ${{ github.event.repository.private == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android SDK, NDK and CMake
+        run: sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Download your game files (private release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/data"
+          gh release download "${{ inputs.release_tag }}" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/data" --pattern game.iso --pattern EBOOT.elf
+          ls -l "$RUNNER_TEMP/data"
+      - name: Patch, analyse, generate C++ and extract assets
+        run: |
+          python3 tools/android_prepare.py --iso "$RUNNER_TEMP/data/game.iso" --eboot "$RUNNER_TEMP/data/EBOOT.elf" --assets
+          ls generated/src | wc -l
+      - name: Build the native APK
+        working-directory: android
+        run: gradle --no-daemon --stacktrace assembleDebug
+      - name: Check the APK really contains the game runtime
+        run: |
+          f=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)
+          unzip -p "$f" lib/arm64-v8a/libdragonlr_android.so | wc -c
+          unzip -p "$f" lib/arm64-v8a/libdragonlr_android.so | strings | grep -c "llamada no resuelta" || true
+      - name: Pack assets
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          (cd . && zip -qr "$RUNNER_TEMP/out/DragonLR-data.zip" game assets)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DragonLR-native-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DragonLR-data-game-assets
+          path: ${{ runner.temp }}/out/DragonLR-data.zip
+          retention-days: 7

@@ -19,6 +19,7 @@ def main():
     ap.add_argument('--assets', action='store_true', help='also extract assets/ (slow; needed once, the app imports them)')
     ap.add_argument('--check', action='store_true', help='only report whether generated/src is current; run nothing')
     ap.add_argument('--force', action='store_true')
+    ap.add_argument('--eboot', default=os.environ.get('TTT_EBOOT', ''), help='decrypted EBOOT (ELF) when the ISO\'s own is encrypted')
     a = ap.parse_args()
     src = os.path.join(REPO, 'generated', 'src')
     have = os.path.isfile(os.path.join(src, 'tablas.cpp')) and os.path.isfile(os.path.join(src, 'game_data.cpp'))
@@ -29,6 +30,8 @@ def main():
         print('android_prepare: no ISO (use --iso, TTT_ISO or ttt.iso); the Android shell build does not need it', file=sys.stderr)
         return 3
     cmd = [sys.executable, os.path.join(REPO, 'tools', 'build_from_iso.py'), '--iso', a.iso, '--root', REPO, '--until', 'traducir', '--resume']
+    if a.eboot:
+        cmd += ['--eboot', os.path.abspath(a.eboot)]
     if a.force:
         cmd.remove('--resume'); cmd.append('--force')
     print('$ ' + ' '.join(cmd), flush=True)
