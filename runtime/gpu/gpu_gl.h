@@ -3659,7 +3659,12 @@ static void wat_frame() {
         wat_mesh_tex = nt; wat_mk = 0;
     }
     static const bool dbg = [] { const char* e = getenv("TTT_DEBUG"); return e && *e == '1'; }();
-    static bool f9 = false; bool k9 = dbg && (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+    static bool f9 = false; 
+#ifdef _WIN32
+    bool k9 = dbg && (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+#else
+    bool k9 = false;   /* (no debug keyboard on Android) */
+#endif
     if (k9 && !f9 && psp_map_water) wat_f9 = 2; else if (wat_f9) wat_f9--;
     f9 = k9;
     static float cnt = -1;

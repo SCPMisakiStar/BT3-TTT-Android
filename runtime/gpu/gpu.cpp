@@ -4316,7 +4316,9 @@ void psp_gpu_olbox_toggle() {
     printf("gpu: carga sola sin copia y en caja %s (Pausa)\n", atb_var ? "encendida" : "apagada"); fflush(stdout);
 }
 #if TTT_GLR
+#if defined(__x86_64__) || defined(__i386__)
 #include <cpuid.h>
+#endif
 static const int GV_MAXCH = 16;
 struct GvJob {
     VtxC C; Fmt fm; const uint32_t* adr; VtxGL* ov; GvX* ox; float* sk;
@@ -4417,7 +4419,9 @@ static bool gv_mt_init() {
     gv_mt_ready = 0;
     char brand[49] = {0};
     unsigned r[4];
+    #if defined(__x86_64__) || defined(__i386__)
     for (unsigned i = 0; i < 3; i++) { __get_cpuid(0x80000002 + i, &r[0], &r[1], &r[2], &r[3]); memcpy(brand + 16 * i, r, 16); }
+#endif
     unsigned hc = std::thread::hardware_concurrency();
     int total = hc >= 8 ? 4 : hc >= 4 ? 3 : hc >= 2 ? 2 : 1;
     const char* e = getenv("TTT_GPU_MT_N");
