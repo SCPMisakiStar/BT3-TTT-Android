@@ -322,6 +322,10 @@ public final class MainActivity extends Activity {
             float y = event.getAxisValue(MotionEvent.AXIS_Y);
             float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
             float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            float leftTrigger = Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
+                    event.getAxisValue(MotionEvent.AXIS_BRAKE));
+            float rightTrigger = Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
+                    event.getAxisValue(MotionEvent.AXIS_GAS));
             gamepadX = axisToByte(x);
             gamepadY = axisToByte(y);
             gamepadAxisButtons = 0;
@@ -329,6 +333,8 @@ public final class MainActivity extends Activity {
             if (hatX > 0.5f) gamepadAxisButtons |= 0x0020;
             if (hatY < -0.5f) gamepadAxisButtons |= 0x0010;
             if (hatY > 0.5f) gamepadAxisButtons |= 0x0040;
+            if (leftTrigger > 0.5f) gamepadAxisButtons |= 0x0100;
+            if (rightTrigger > 0.5f) gamepadAxisButtons |= 0x0200;
             sendGamepadState();
             return true;
         }
@@ -341,8 +347,10 @@ public final class MainActivity extends Activity {
             case KeyEvent.KEYCODE_BUTTON_B: return 0x2000;
             case KeyEvent.KEYCODE_BUTTON_X: return 0x8000;
             case KeyEvent.KEYCODE_BUTTON_Y: return 0x1000;
-            case KeyEvent.KEYCODE_BUTTON_L1: return 0x0100;
-            case KeyEvent.KEYCODE_BUTTON_R1: return 0x0200;
+            case KeyEvent.KEYCODE_BUTTON_L1:
+            case KeyEvent.KEYCODE_BUTTON_L2: return 0x0100;
+            case KeyEvent.KEYCODE_BUTTON_R1:
+            case KeyEvent.KEYCODE_BUTTON_R2: return 0x0200;
             case KeyEvent.KEYCODE_BUTTON_START: return 0x0008;
             case KeyEvent.KEYCODE_BUTTON_SELECT: return 0x0001;
             case KeyEvent.KEYCODE_DPAD_UP: return 0x0010;
@@ -368,6 +376,7 @@ public final class MainActivity extends Activity {
         gamepadX = 128;
         gamepadY = 128;
         sendGamepadState();
+        nativeSetTouchState(0, 128, 128);
         super.onPause();
     }
 
