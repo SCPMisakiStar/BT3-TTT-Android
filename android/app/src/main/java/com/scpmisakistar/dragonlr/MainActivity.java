@@ -52,6 +52,7 @@ public final class MainActivity extends Activity {
     private int gamepadX = 128;
     private int gamepadY = 128;
 
+    private static native boolean nativeRuntimeAvailable();
     private static native void nativeSetAppDataDir(String path);
     private static native void nativeSetSurface(android.view.Surface surface);
     private static native void nativeSetTouchState(int buttons, int stickX, int stickY);
@@ -163,7 +164,8 @@ public final class MainActivity extends Activity {
 
     private void updateImportPanelVisibility() {
         if (importPanel != null)
-            importPanel.setVisibility(hasRequiredGameData() ? View.GONE : View.VISIBLE);
+            importPanel.setVisibility(nativeRuntimeAvailable() && !hasRequiredGameData()
+                    ? View.VISIBLE : View.GONE);
     }
 
     private boolean hasRequiredGameData() {
@@ -293,8 +295,15 @@ public final class MainActivity extends Activity {
     private void refreshRendererInfo() {
         handler.postDelayed(() -> {
             if (surfaceReady && rendererStatus != null) {
-                if (!hasRequiredGameData()) rendererStatus.setText("Importa las carpetas game/ y assets/ preparadas en PC.");
-                else rendererStatus.setText(nativeGetRendererInfo());
+                if (!nativeRuntimeAvailable()) {
+                    rendererStatus.setText("DragonLR: esta APK es solo una compilación de pruebas.\n" +
+                            "No incluye el runtime nativo de TTT; importar archivos del juego no lo activa.");
+                } else if (!hasRequiredGameData()) {
+                    rendererStatus.setText("Runtime nativo incluido. Importa las carpetas game/ y assets/ preparadas.");
+                } else {
+                    rendererStatus.setText(nativeGetRendererInfo());
+                }
+                updateImportPanelVisibility();
             }
         }, 500);
     }
