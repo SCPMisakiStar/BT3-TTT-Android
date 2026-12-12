@@ -86,3 +86,12 @@ jobs:
           echo "errors: $(grep -c ' error:' "$RUNNER_TEMP/gles.log")"
           grep -E "error" "$RUNNER_TEMP/gles.log" | sed -E 's/^[^ ]*:[0-9]+:[0-9]+: //' | sort | uniq -c | sort -rn | head -70
           grep -E "error" "$RUNNER_TEMP/gles.log" | head -40
+      - name: Run MIPS interpreter smoke tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          c++ -std=c++17 -Wall -Wextra -Werror -I runtime \
+            tests/mips_interpreter_test.cpp runtime/cpu/mips_interpreter.cpp \
+            -o "$RUNNER_TEMP/mips_interpreter_test"
+          "$RUNNER_TEMP/mips_interpreter_test"
+          echo "MIPS interpreter smoke tests passed."
