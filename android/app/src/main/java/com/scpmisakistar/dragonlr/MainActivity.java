@@ -57,6 +57,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_SAVE_LOG = 1004;
     private static final long NEEDED_FREE_BYTES = 4L << 30;   // ISO is read in place; ~2 GB of assets + game + working space
     private volatile boolean importing;
+    private android.os.PowerManager.WakeLock importWakeLock;
 
     /** Called from the embedded Python (tools/android_import.py). */
     public interface ImportProgress { void onProgress(String stage, int index, int count, double fraction, String text); }
@@ -224,6 +225,7 @@ public final class MainActivity extends Activity {
 
     private boolean hasRequiredGameData() {
         File root = new File(getFilesDir(), "DragonLR");
+        if (new File(root, ".import-in-progress").exists()) return false;   // an interrupted ISO import leaves partial assets
         return new File(root, "game/EBOOT.OLD").isFile() &&
                 new File(root, "assets/Packfile").isDirectory();
     }
@@ -256,6 +258,11 @@ public final class MainActivity extends Activity {
             return;
         }
         importing = true;
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+            importWakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "dragonlr:import");
+            importWakeLock.acquire(3 * 60 * 60 * 1000L);
+        } catch (Exception e) { AppLog.log("import", "wake lock: " + e); }
         AppLog.log("import", "start, ISO " + isoUri + ", free " + (appRoot.getUsableSpace() >> 20) + " MB");
         File marker = new File(appRoot, ".import-in-progress");
         try { marker.createNewFile(); } catch (IOException ignored) { }
@@ -310,6 +317,7 @@ public final class MainActivity extends Activity {
 
     private void finishIsoImport(boolean ok, String stage, String message, File marker) {
         importing = false;
+        if (importWakeLock != null && importWakeLock.isHeld()) importWakeLock.release();
         AppLog.log("import", (ok ? "OK" : "FAILED at " + stage + ": " + message));
         if (ok) marker.delete();
         updateImportPanelVisibility();

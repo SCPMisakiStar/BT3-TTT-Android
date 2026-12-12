@@ -7,7 +7,9 @@
 # The scripts of tools/ are launched as separate processes on a PC; on Android there is no python executable, so here every
 # "python script" subprocess is run in-process with runpy (same argv, cwd and exit code semantics).
 # NOT done here: translating the game to C++ (needs a compiler the phone does not have) - the runtime must execute game/EBOOT.OLD.
-import io, os, runpy, subprocess, sys, threading, traceback
+import io, os, runpy, shutil, subprocess, sys, threading, traceback, warnings
+
+warnings.simplefilter('ignore', ResourceWarning)   # the tools leave files to the garbage collector; hundreds of warnings drown the log
 
 STAGES = ['iso', 'juego', 'parches', 'assets']
 
@@ -174,6 +176,10 @@ def run(iso, root, progress=None, eboot=''):
             if not os.path.isfile(p) or os.path.getsize(p) < 1000000:
                 raise ImportError_('verificacion', 'no se produjo %s' % need)
         state['stage'] = 'assets'
+        assets_dir = os.path.join(root, 'assets')
+        if os.path.isdir(assets_dir) and not os.path.isfile(os.path.join(assets_dir, '.port_assets_ok')):
+            emit('assets', 0.0, 'Hay assets de un intento interrumpido: se rehacen')
+            shutil.rmtree(assets_dir)
         emit('assets', 0.0, 'Extrayendo assets (puede tardar bastante)')
         rc = _run_script([sys.executable, os.path.join(tools, 'port_assets.py'), '--colors', 'all', '--iso', iso], root, on_line)
         if rc or errors:
