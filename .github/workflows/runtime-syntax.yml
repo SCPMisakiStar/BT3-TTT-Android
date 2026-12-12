@@ -73,3 +73,14 @@ jobs:
             exit 1
           fi
           echo "All Android runtime translation units passed the NDK syntax check."
+
+      - name: Experimental OpenGL ES rasterizer (gpu.cpp with TTT_ANDROID_GLES_RASTER, not blocking)
+        continue-on-error: true
+        shell: bash
+        run: |
+          CXX="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++"
+          "$CXX" -std=c++17 -fsyntax-only -ferror-limit=0 -fno-strict-aliasing -w -DTTT_ANDROID_GLES_RASTER=1 \
+            -DDRAGONLR_RUNTIME_AVAILABLE=1 -I runtime -I runtime/third_party runtime/gpu/gpu.cpp > "$RUNNER_TEMP/gles.log" 2>&1 || true
+          echo "errors: $(grep -c ' error:' "$RUNNER_TEMP/gles.log")"
+          grep -E "error" "$RUNNER_TEMP/gles.log" | sed -E 's/^[^ ]*:[0-9]+:[0-9]+: //' | sort | uniq -c | sort -rn | head -70
+          grep -E "error" "$RUNNER_TEMP/gles.log" | head -40

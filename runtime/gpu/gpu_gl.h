@@ -5,7 +5,7 @@
 // state is only translated to OpenGL state and drawn in batches.
 // Enabled with TTT_GLRAST=1. With 0 the software path is untouched.
 
-#ifdef _WIN32
+#if TTT_GLR
 
 // port-side copy of the GL state the passes save and restore (a glGet stalls the driver thread)
 struct GlShadow { uint32_t en = 0; bool vpk = false; GLint vp[4] = {0, 0, 0, 0}; GLboolean cm[4] = {1, 1, 1, 1}; GLboolean dm = 1; GLuint sm = 0xFFFFFFFFu, prog = 0, vao = 0; GLenum at = 0x84C0, df = 0x0201; };

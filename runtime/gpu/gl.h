@@ -4,8 +4,20 @@
 // time, so neither -lopengl32 nor system headers are needed.
 // One translation unit defines TTT_GL_IMPL before including this file.
 
+#if defined(_WIN32) || defined(TTT_ANDROID_GLES_RASTER)
 #ifdef _WIN32
 #include <windows.h>
+#define TTT_GLCALL __stdcall
+typedef HWND TttGlWindow;
+#else
+/* Android: the same renderer on OpenGL ES 3.x through EGL; contexts come from the Activity's EGL display/config (window_android.cpp) */
+#include <EGL/egl.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <sys/syscall.h>
+#define TTT_GLCALL
+typedef void* TttGlWindow;
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -246,11 +258,11 @@ typedef struct __GLsync* GLsync;
     X(void,   glFramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint)) \
     X(void,   glBlitFramebuffer,       (GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum))
 
-#define X(ret, nombre, args) typedef ret (__stdcall *T_##nombre) args; extern T_##nombre nombre;
+#define X(ret, nombre, args) typedef ret (TTT_GLCALL *T_##nombre) args; extern T_##nombre nombre;
 TTT_GL_FUNCS
 #undef X
 
-bool gl_init(HWND h);
+bool gl_init(TttGlWindow h);
 bool gl_here();
 void gl_swap();
 bool gl_ready();
@@ -264,6 +276,7 @@ void* gl_proc(const char* n);
 TTT_GL_FUNCS
 #undef X
 
+#ifdef _WIN32
 typedef HGLRC(__stdcall* T_create_attribs)(HDC, HGLRC, const int*);
 typedef BOOL(__stdcall* T_swap_interval)(int);
 typedef PROC(__stdcall* T_getproc)(LPCSTR);
@@ -387,8 +400,92 @@ bool gl_here() {
     return false;
 }
 
+#else   // Android: EGL + OpenGL ES 3.x
+static EGLDisplay gl_dpy = EGL_NO_DISPLAY;
+static EGLContext gl_rc = EGL_NO_CONTEXT;
+static EGLConfig gl_cfg = nullptr;
+static EGLSurface gl_srf = EGL_NO_SURFACE;
+static bool gl_ok = false;
+static pid_t gl_main_thread = 0;
+static std::mutex gl_mtx;
+static thread_local EGLContext gl_rc_thread = EGL_NO_CONTEXT;
+#define GL_RESERVA 4
+static EGLContext gl_pool[GL_RESERVA] = {EGL_NO_CONTEXT, EGL_NO_CONTEXT, EGL_NO_CONTEXT, EGL_NO_CONTEXT};
+static bool gl_pool_warned = false;
+
+static void* gl_find(const char* n) { return (void*)eglGetProcAddress(n); }
+bool gl_ready() { return gl_ok; }
+void* gl_proc(const char* n) { return gl_ok ? gl_find(n) : nullptr; }
+void gl_swap() { if (gl_ok) eglSwapBuffers(gl_dpy, gl_srf); }
+
+// desktop-only entry points that OpenGL ES 3 spells differently
+static void TTT_GLCALL gl_es_clear_depth(double d) { typedef void (*F)(GLfloat); F f = (F)gl_find("glClearDepthf"); if (f) f((GLfloat)d); }
+static void TTT_GLCALL gl_es_draw_buffer(GLenum m) { typedef void (*F)(GLsizei, const GLenum*); F f = (F)gl_find("glDrawBuffers"); GLenum b = m == 0x0405 /* GL_BACK */ ? 0x0405 : m; if (f) f(1, &b); }
+
+// the context of the Activity is current on the calling thread; the extra contexts share its objects
+bool gl_init(TttGlWindow) {
+    printf("gl: runtime compilado %s %s (OpenGL ES)\n", __DATE__, __TIME__);
+    gl_dpy = eglGetCurrentDisplay(); gl_rc = eglGetCurrentContext(); gl_srf = eglGetCurrentSurface(EGL_DRAW);
+    if (gl_dpy == EGL_NO_DISPLAY || gl_rc == EGL_NO_CONTEXT) { printf("gl: no hay contexto EGL activo\n"); return false; }
+    EGLint id = 0, n = 0;
+    eglQueryContext(gl_dpy, gl_rc, EGL_CONFIG_ID, &id);
+    const EGLint want[] = {EGL_CONFIG_ID, id, EGL_NONE};
+    if (!eglChooseConfig(gl_dpy, want, &gl_cfg, 1, &n) || n < 1) { printf("gl: no encuentro la configuracion EGL\n"); return false; }
+    const EGLint attr[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    int made = 0;
+    for (int i = 0; i < GL_RESERVA; i++) { gl_pool[i] = eglCreateContext(gl_dpy, gl_cfg, gl_rc, attr); if (gl_pool[i] != EGL_NO_CONTEXT) made++; }
+    if (!made) printf("gl: sin contextos compartidos (error 0x%x)\n", (unsigned)eglGetError());
+
+    const char* missing = nullptr;
+#define X(ret, nombre, args) nombre = (T_##nombre)gl_find(#nombre); if (!nombre && !missing) missing = #nombre;
+    TTT_GL_FUNCS
+#undef X
+    if (!glClearDepth) { glClearDepth = (T_glClearDepth)gl_es_clear_depth; if (missing && !strcmp(missing, "glClearDepth")) missing = nullptr; }
+    if (!glDrawBuffer) { glDrawBuffer = (T_glDrawBuffer)gl_es_draw_buffer; if (missing && !strcmp(missing, "glDrawBuffer")) missing = nullptr; }
+    // (multisample textures are OpenGL ES 3.1; a null pointer there only turns the feature off)
+    if (!glTexImage2DMultisample && missing && !strcmp(missing, "glTexImage2DMultisample")) missing = nullptr;
+    if (missing) { printf("gl: falta %s\n", missing); return false; }
+    printf("gl: %s | %s | %s\n", (const char*)glGetString(GL_VENDOR), (const char*)glGetString(GL_RENDERER), (const char*)glGetString(GL_VERSION));
+    gl_main_thread = (pid_t)syscall(SYS_gettid);
+    gl_rc_thread = gl_rc;
+    gl_ok = true;
+    return true;
+}
+
+bool gl_here() {
+    if (!gl_ok) return false;
+    if (gl_rc_thread != EGL_NO_CONTEXT) return true;
+    if ((pid_t)syscall(SYS_gettid) == gl_main_thread) { gl_rc_thread = gl_rc; return true; }
+    std::lock_guard<std::mutex> g(gl_mtx);
+    for (int i = 0; i < GL_RESERVA; i++) {
+        if (gl_pool[i] == EGL_NO_CONTEXT) continue;
+        EGLContext r = gl_pool[i];
+        gl_pool[i] = EGL_NO_CONTEXT;
+        if (!eglMakeCurrent(gl_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, r)) continue;   // (surfaceless: every Android EGL has it)
+        gl_rc_thread = r;
+        return true;
+    }
+    if (!gl_pool_warned) { gl_pool_warned = true; printf("gl: no queda contexto compartido libre\n"); }
+    return false;
+}
+#endif
+
+#ifndef _WIN32
+// the shaders are written for GLSL 3.30 core; OpenGL ES 3.0 takes the same code behind its own version line and default precisions
+static std::string gl_es_source(const char* src) {
+    std::string t = src;
+    size_t v = t.find("#version 330 core");
+    if (v == std::string::npos) return t;
+    t.replace(v, 17, "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp isampler2D;\nprecision highp usampler2D;\n");
+    return t;
+}
+#endif
 static GLuint gl_compile(GLenum type, const char* src) {
     GLuint s = glCreateShader(type);
+#ifndef _WIN32
+    std::string es = gl_es_source(src);
+    src = es.c_str();
+#endif
     glShaderSource(s, 1, &src, nullptr);
     glCompileShader(s);
     GLint ok = 0;
