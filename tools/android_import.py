@@ -119,7 +119,7 @@ def check_iso(path):
     return size
 
 
-def run(iso, root, progress=None):
+def run(iso, root, progress=None, eboot=''):
     """progress(stage_name, step_index, step_count, fraction, text). Returns a dict; never raises."""
     def emit(stage, frac, text):
         if progress:
@@ -164,7 +164,7 @@ def run(iso, root, progress=None):
                 raise ImportError_('fuentes', 'faltan archivos internos de la app (%s); reinstala la app' % need)
         # game + patches (steps 1-3 of build_from_iso), then assets (step 6); "traducir/compilar" make no sense without a compiler
         state['stage'] = 'iso'
-        rc = _run_script([sys.executable, os.path.join(tools, 'build_from_iso.py'), '--iso', iso, '--root', root, '--until', 'parches', '--force'], root, on_line)
+        rc = _run_script([sys.executable, os.path.join(tools, 'build_from_iso.py'), '--iso', iso, '--root', root, '--until', 'parches', '--force'] + (['--eboot', eboot] if eboot else []), root, on_line)
         if rc or errors:
             raise ImportError_(*(errors[-1].split(' ', 1) if errors else ['generacion', state['last'] or 'fallo sin mensaje']))
         for need in ('game/EBOOT.OLD',):

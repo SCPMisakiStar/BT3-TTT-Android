@@ -96,7 +96,7 @@ def stage(root):
     os.makedirs(os.path.join(root, 'generated', 'src'), exist_ok=True)
 
 
-def read_iso(iso, root):
+def read_iso(iso, root, eboot_file=None):
     sys.path.insert(0, os.path.join(root, 'tools'))
     import extract_assets as ea
     f = open(iso, 'rb')
@@ -116,8 +116,17 @@ def read_iso(iso, root):
     eboot = get('PSP_GAME/SYSDIR/EBOOT.OLD')
     if eboot is None or eboot[:4] != b'\x7fELF':
         eboot = get('PSP_GAME/SYSDIR/EBOOT.BIN')
-    if eboot is None or eboot[:4] != b'\x7fELF' or not hashlib.sha1(eboot).hexdigest().startswith(EBOOT_SHA):
-        fail('iso_eboot', 'el EBOOT de la ISO no es el original reconocido (version 1.00)')
+    if (eboot is None or eboot[:4] != b'\x7fELF') and eboot_file:   # the disc's EBOOT is encrypted (~PSP): the user gives a decrypted dump (e.g. PPSSPP's)
+        eboot = open(eboot_file, 'rb').read()
+    if eboot is None or eboot[:4] != b'\x7fELF':
+        fail('iso_eboot', 'el EBOOT de la ISO esta cifrado (~PSP); hace falta el EBOOT descifrado (volcado de PPSSPP)' if eboot and eboot[:4] == b'~PSP'
+             else 'la ISO no trae un EBOOT reconocible')
+    exact = hashlib.sha1(eboot).hexdigest().startswith(EBOOT_SHA)
+    ok_shape = len(eboot) > 0x1018 + 0x30000 and struct.unpack_from('<I', eboot, 0x18)[0] == 0x08804040   # entry point of the 1.00 image
+    if not exact and not ok_shape:
+        fail('iso_eboot', 'el EBOOT no es la version 1.00 de ULUS10537 (punto de entrada distinto)')
+    if not exact:
+        say('aviso: el hash del EBOOT no coincide con el de referencia, pero la estructura es la esperada; los parches comprueban sus bytes')
     pk = files.get('PSP_GAME/USRDIR/PACKFILE.BIN')
     if not pk:
         fail('iso_packfile', 'la ISO no tiene PSP_GAME/USRDIR/PACKFILE.BIN')
@@ -206,6 +215,7 @@ def main():
     ap.add_argument('--force', action='store_true')
     ap.add_argument('--no-unlock', action='store_true')   # ignored: the unlock is the main menu code now
     ap.add_argument('--resume', action='store_true')
+    ap.add_argument('--eboot', default='')   # decrypted EBOOT (ELF) when the disc's is encrypted
     a = ap.parse_args()
     root, iso = os.path.abspath(a.root), os.path.abspath(a.iso)
     last = STEPS.index(a.until) + 1
@@ -331,7 +341,7 @@ def clean_backups(root):
 def game_and_patches(a, root, iso, py, last):
     step(1, 'iso')
     if os.path.isfile(iso):
-        eboot, ovl = read_iso(iso, root)
+        eboot, ovl = read_iso(iso, root, a.eboot or None)
         save_orig(root, eboot, ovl)
     else:
         eboot, ovl = load_orig(root)
