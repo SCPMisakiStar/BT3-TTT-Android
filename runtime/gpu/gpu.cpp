@@ -2768,6 +2768,9 @@ struct CpJob { uint64_t t0; int k; CpJob(int c) : t0(cp_on() ? perf_clock() : 0)
 static uint64_t gv_t[8];   // cycles: skinned 3D prims, other 3D prims, cel scene, cel normals, whole GL flush, upload, job loop, last batch
 struct GvTime { uint64_t t0; int k; GvTime(int i) : t0(perf_clock()), k(i) {} ~GvTime() { if (k >= 0) gv_t[k] += perf_clock() - t0; } };
 #include "gpu/gpu_gl.h"
+#ifdef __ANDROID__
+#include "gpu/gpu_android_software.h"
+#endif
 static void cel_sun_pick(float& sx, float& sy, float& sz) { if (psp_map_lgtb[3] > 0.5f) { sx = psp_map_lgtb[0]; sy = psp_map_lgtb[1]; sz = psp_map_lgtb[2]; } }   // BT3 stages: the fighters' light B
 
 static void fs_report() {
