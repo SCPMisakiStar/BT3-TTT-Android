@@ -81,6 +81,15 @@ void engine_loop() {
 }
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_scpmisakistar_dragonlr_MainActivity_nativeRuntimeAvailable(JNIEnv*, jclass) {
+#ifdef DRAGONLR_RUNTIME_AVAILABLE
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_scpmisakistar_dragonlr_MainActivity_nativeSetAppDataDir(JNIEnv* env, jclass, jstring path) {
     const char* utf = path ? env->GetStringUTFChars(path, nullptr) : nullptr;
