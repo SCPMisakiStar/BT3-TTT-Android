@@ -11,21 +11,65 @@ permissions:
 
 jobs:
   syntax:
-    name: Compile-check the runtime with the Android NDK (no generated sources needed)
+    name: Compile-check Android runtime translation units
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install the same NDK used by the APK build
+        shell: bash
+        run: |
+          sdkmanager --install "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
       - name: Syntax-check runtime translation units
         shell: bash
         run: |
-          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_ROOT}}"
+          set -u
+          NDK="$ANDROID_NDK_HOME"
           CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++"
-          ls "$CXX"
-          fail=0
-          for f in runtime/ui/window.cpp runtime/ui/window_android.cpp runtime/core/boot.cpp runtime/core/hooks.cpp \
-                   runtime/core/threads.cpp runtime/cpu/vfpu.cpp runtime/gpu/ge.cpp runtime/gpu/gpu.cpp \
-                   runtime/net/online.cpp runtime/net/udp.cpp; do
-            echo "=== $f"
-            "$CXX" -std=c++17 -fsyntax-only -w -fno-strict-aliasing -DDRAGONLR_RUNTIME_AVAILABLE=1 -ferror-limit=0 -Iruntime "$f" 2>&1 | grep -E "error|fatal" | sed -E "s/^[^ ]*:[0-9]+:[0-9]+: //" | sort | uniq -c | sort -rn | head -60 || true
+          if [[ ! -x "$CXX" ]]; then
+            echo "::error::Android NDK compiler not found: $CXX"
+            exit 1
+          fi
+
+          files=(
+            runtime/ui/window.cpp
+            runtime/ui/window_android.cpp
+            runtime/core/boot.cpp
+            runtime/core/hooks.cpp
+            runtime/core/threads.cpp
+            runtime/cpu/vfpu.cpp
+            runtime/gpu/ge.cpp
+            runtime/gpu/gpu.cpp
+            runtime/net/online.cpp
+            runtime/net/udp.cpp
+          )
+
+          failed=0
+          mkdir -p "$RUNNER_TEMP/runtime-syntax"
+          for f in "${files[@]}"; do
+            echo "::group::Syntax check: $f"
+            log="$RUNNER_TEMP/runtime-syntax/$(basename "$f").log"
+            if "$CXX" -std=c++17 -fsyntax-only -ferror-limit=0 -fno-strict-aliasing \
+                -DDRAGONLR_RUNTIME_AVAILABLE=1 -I runtime -I runtime/third_party "$f" >"$log" 2>&1; then
+              echo "PASS: $f"
+            else
+              failed=1
+              echo "::error file=$f::NDK syntax check failed"
+              cat "$log"
+            fi
+            echo "::endgroup::"
           done
+
+          if [[ "$failed" -ne 0 ]]; then
+            echo "::error::One or more Android runtime translation units failed to compile."
+            exit 1
+          fi
+          echo "All Android runtime translation units passed the NDK syntax check."
