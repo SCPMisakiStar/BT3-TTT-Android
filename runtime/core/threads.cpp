@@ -13,6 +13,12 @@
 #include <atomic>
 #ifdef _WIN32
 #include <windows.h>
+#define TTT_FIBERS 1
+#elif defined(__ANDROID__) && defined(__aarch64__)
+#include <sys/mman.h>
+#include <unistd.h>
+#define TTT_FIBERS 1
+#define TTT_FIBER_ASM 1
 #endif
 
 // Cooperative scheduler: a single guest thread runs at a time.
@@ -68,7 +74,7 @@ uint32_t psp_thread_entry(int id) { return (id >= 0 && id < (int)threads.size())
 
 // TTT_FIBERS (default 1): every guest thread is a fiber of one OS thread; a turn change is a user mode switch (~100 ns) instead
 // of two OS thread wakeups (~70 us measured on a mid PC); the window thread runs the hook only when it has work
-#ifdef _WIN32
+#ifdef TTT_FIBERS
 static bool fb_on = false;
 static void* fb_sched = nullptr;
 static std::mutex FM;
@@ -79,16 +85,34 @@ static double fb_last_hook = 0;
 static long fb_hops = 0;
 bool psp_window_hook_due();
 static double fb_now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-static void fb_back() { SwitchToFiber(fb_sched); }
 static void body(GuestThread* h);
-static void WINAPI fb_proc(void* p) {
+
+#ifdef _WIN32
+#define FB_API WINAPI
+static void fb_switch_to(void* f) { SwitchToFiber(f); }
+static void fb_back() { SwitchToFiber(fb_sched); }
+static void* fb_create_raw(void (FB_API* proc)(void*), void* arg) { return CreateFiberEx(64 * 1024, 16u << 20, FIBER_FLAG_FLOAT_SWITCH, proc, arg); }
+static void* fb_convert_self() { return ConvertThreadToFiber(nullptr); }
+static void fb_delete(void* f) { DeleteFiber(f); }
+static unsigned long fb_os_tid() { return GetCurrentThreadId(); }
+static void fb_prio_up() { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL); }
+static unsigned long fb_err() { return (unsigned long)GetLastError(); }
+#else
+#define FB_API
+#include "core/fiber_aarch64.h"
+static unsigned long fb_os_tid() { return (unsigned long)gettid(); }
+static void fb_prio_up() {}
+static unsigned long fb_err() { return 0; }
+#endif
+
+static void FB_API fb_proc(void* p) {
     GuestThread* h = (GuestThread*)p;
     body(h);
-    for (;;) SwitchToFiber(fb_sched);
+    for (;;) fb_back();
 }
 static void fb_make(GuestThread* h) {
-    if (!h->fiber) h->fiber = CreateFiberEx(64 * 1024, 16u << 20, FIBER_FLAG_FLOAT_SWITCH, fb_proc, h);
-    if (!h->fiber) printf("hilos: no pude crear la fibra del hilo %d (error %lu)\n", h->id, (unsigned long)GetLastError());
+    if (!h->fiber) h->fiber = fb_create_raw(fb_proc, h);
+    if (!h->fiber) printf("hilos: no pude crear la fibra del hilo %d (error %lu)\n", h->id, fb_err());
 }
 static bool fb_wanted() {
     static int v = -1;
@@ -192,7 +216,7 @@ void psp_thread_start(int id, uint32_t arg_len, uint32_t arg_ptr) {
         h->stack = sp - 0x40;
     }
     h->state = 1;
-#ifdef _WIN32
+#ifdef TTT_FIBERS
     if (fb_wanted()) fb_make(h);
     else
 #endif
@@ -222,7 +246,7 @@ static uint64_t next_wake() {
     return t;
 }
 
-#ifdef _WIN32
+#ifdef TTT_FIBERS
 static const char* fb_pick() {
     if (stop_requested.load(std::memory_order_acquire)) return "ventana cerrada";
     if (switches > switch_cap_v) return "tope de cambios de contexto";
@@ -239,9 +263,9 @@ static unsigned long fb_tid = 0;
 unsigned long psp_game_os_tid() { return fb_tid; }
 static bool th_prio() { static int v = -1; if (v < 0) { const char* e = getenv("TTT_THREAD_PRIO"); v = e && *e ? atoi(e) : 1; } return v > 0; }
 static void fb_loop() {
-    fb_tid = GetCurrentThreadId();
-    if (th_prio()) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);   // the frame wait wakes on time even with the workers busy
-    fb_sched = ConvertThreadToFiber(nullptr);
+    fb_tid = fb_os_tid();
+    if (th_prio()) fb_prio_up();   // the frame wait wakes on time even with the workers busy
+    fb_sched = fb_convert_self();
     if (!fb_sched) { std::lock_guard<std::mutex> g(FM); fb_end = "no se pudo crear la fibra del planificador"; FCV.notify_all(); return; }
     for (GuestThread* h : threads) if (h->state == 1 && !h->fiber) fb_make(h);
     const char* end = nullptr;
@@ -267,9 +291,9 @@ static void fb_loop() {
         if (!g->fiber) fb_make(g);
         if (!g->fiber) { g->state = 3; continue; }
         actual = sig;
-        SwitchToFiber(g->fiber);
+        fb_switch_to(g->fiber);
         actual = -1;
-        if (g->state == 3 && g->fiber) { DeleteFiber(g->fiber); g->fiber = nullptr; }
+        if (g->state == 3 && g->fiber) { fb_delete(g->fiber); g->fiber = nullptr; }
     }
     std::lock_guard<std::mutex> lk(FM);
     fb_end = end;
@@ -278,10 +302,10 @@ static void fb_loop() {
 #endif
 
 const char* psp_schedule() {
-#ifdef _WIN32
+#ifdef TTT_FIBERS
     if (fb_wanted()) {
         fb_on = true;
-        if (th_prio()) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+        if (th_prio()) fb_prio_up();
         printf("hilos: fibras (un hilo del sistema para el juego)%s\n", th_prio() ? ", prioridad alta para juego y ventana" : ""); fflush(stdout);
         std::thread(fb_loop).detach();
         for (;;) {

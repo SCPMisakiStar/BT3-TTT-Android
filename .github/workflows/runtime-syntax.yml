@@ -95,3 +95,15 @@ jobs:
             -o "$RUNNER_TEMP/mips_interpreter_test"
           "$RUNNER_TEMP/mips_interpreter_test"
           echo "MIPS interpreter smoke tests passed."
+
+  fiber-test:
+    name: AArch64 fiber switch test (arm64 runner)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run
+        shell: bash
+        run: |
+          set -euo pipefail
+          c++ -std=c++17 -O2 -Wall -Wextra -I runtime tests/fiber_test.cpp -o "$RUNNER_TEMP/fiber_test"
+          "$RUNNER_TEMP/fiber_test"
