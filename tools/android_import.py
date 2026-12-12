@@ -128,11 +128,13 @@ def run(iso, root, progress=None, eboot=''):
             except Exception:
                 pass
 
-    state = {'stage': 'iso', 'last': ''}
+    state = {'stage': 'iso', 'last': '', 'tail': []}
     errors = []
 
     def on_line(line):
         state['last'] = line or state['last']
+        if line.strip():
+            state['tail'] = (state['tail'] + [line.strip()[:160]])[-6:]
         if line.startswith('@error'):
             errors.append(line[7:])
             return
@@ -175,7 +177,7 @@ def run(iso, root, progress=None, eboot=''):
         emit('assets', 0.0, 'Extrayendo assets (puede tardar bastante)')
         rc = _run_script([sys.executable, os.path.join(tools, 'port_assets.py'), '--colors', 'all', '--iso', iso], root, on_line)
         if rc or errors:
-            raise ImportError_(*(errors[-1].split(' ', 1) if errors else ['assets', state['last'] or 'fallo sin mensaje']))
+            raise ImportError_(*((errors[-1].split(' ', 1) if errors else ['assets', 'fallo sin mensaje']) [:1] + [((errors[-1].split(' ', 1)[1:] or [''])[0] if errors else '') + '\n' + '\n'.join(state['tail'])]))
         if not os.path.isdir(os.path.join(root, 'assets', 'Packfile')):
             raise ImportError_('verificacion', 'no se produjo assets/Packfile')
         open(os.path.join(root, 'game', '.import_ok'), 'w').write('1')

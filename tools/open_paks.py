@@ -11,7 +11,7 @@
 # Contenedores anidados (.pak o .txt1 dentro de una carpeta) se abren como subcarpeta con su nombre
 # completo, extension incluida. Un .txt1 abierto es una carpeta con _txt1.bin y texto.txt (UTF-8, una
 # cadena tras cada linea [N]); las carpetas viejas con N-HEX.txt se aceptan y --unir-txt1 las convierte.
-import argparse, os, re, struct, fnmatch, collections, shutil, time, tempfile, zlib
+import argparse, sys, os, re, struct, fnmatch, collections, shutil, time, tempfile, zlib
 
 CONTENEDORES = ('.pak', '.txt1', '.vagp', '.atex', '.rhg')
 TEXTURAS = ('.atex', '.rhg')
@@ -1729,6 +1729,8 @@ def main():
         hechos['txt1'] += 1
     orden = sorted(con_pak, key=lambda x: -os.path.getsize(os.path.join(raiz, x)))   # biggest first: the workers end together
     nh = min(_pk_hilos(), max(1, len(orden)))
+    if not (sys.executable and os.path.isfile(sys.executable)) or hasattr(sys, 'getandroidapilevel'):
+        nh = 1   # embedded Python (Android app): there is no interpreter to spawn worker processes with
     t0 = time.time()
     if nh > 1:
         import concurrent.futures
