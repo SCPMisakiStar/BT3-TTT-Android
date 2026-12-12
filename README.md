@@ -13,6 +13,7 @@ The goal is to support ARM64 Android phones and tablets, with touchscreen contro
 
 - Keep the two upstream projects' attributions and applicable license notices.
 - Keep platform-specific Android changes separate from upstream Windows/Linux code where practical.
+- Run the recompiled game as native ARM64 C++ built with the Android NDK; DragonLR does not run a PSP emulator or a MIPS instruction interpreter.
 - Do not distribute game disc images, extracted game assets, or other copyrighted game data.
 - Users must provide their own legally obtained game copies. Compatibility with particular regions and revisions will be documented after testing.
 - Document third-party dependencies and their licenses.
