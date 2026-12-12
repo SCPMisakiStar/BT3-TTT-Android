@@ -30,6 +30,7 @@ if(EXISTS "${GENERATED_DIR}/game_data.cpp" AND EXISTS "${GENERATED_DIR}/tablas.c
         "${RUNTIME_DIR}/gpu/gpu.cpp"
         "${RUNTIME_DIR}/net/online.cpp"
         "${RUNTIME_DIR}/net/udp.cpp"
+        "${RUNTIME_DIR}/ui/android_ui_stubs.cpp"
         ${GAME_GENERATED_SOURCES}
     )
     # libjuice (ICE for online play), built as C like the desktop Makefile does

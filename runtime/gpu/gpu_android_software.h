@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 // Game/map state is provided by the generated game runtime.
@@ -141,3 +142,14 @@ static bool gv_mt_on() { return false; }
 
 // Native submesh grouping depends on the desktop GL resident-mesh backend.
 static int nf_grp_var = 0;
+
+// Functions of the desktop GL rasterizer that gpu.cpp still declares; the CPU path never calls them with a result it uses.
+static int glr_mips() { return 0; }
+static unsigned glr_target_tex(uint32_t, int, int, int, int, int*, int*, int*) { return 0; }
+static unsigned glr_upload_chain(const Chain&, unsigned, int*, int*) { return 0; }
+
+// Shared with the hooks (wrappers60.inc, benchmark.inc); the desktop GL passes fill them, here they stay at rest.
+int psp_charge_dark = 0;
+int psp_spark_n = 0;
+float psp_spark[8][10];
+std::string psp_gpu_bm(bool) { return std::string(); }
