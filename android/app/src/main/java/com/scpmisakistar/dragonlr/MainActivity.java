@@ -56,11 +56,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_ISO = 1003;
     private static final int REQUEST_SAVE_LOG = 1004;
     private static final long NEEDED_FREE_BYTES = 4L << 30;   // ISO is read in place; ~2 GB of assets + game + working space
-    private volatile boolean importing;
-    private android.os.PowerManager.WakeLock importWakeLock;
 
-    /** Called from the embedded Python (tools/android_import.py). */
-    public interface ImportProgress { void onProgress(String stage, int index, int count, double fraction, String text); }
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean surfaceReady;
     private int gamepadButtons;
@@ -148,8 +144,6 @@ public final class MainActivity extends Activity {
         saveLog.setOnClickListener(view -> saveLogCopy());
         importPanel.addView(saveLog);
         importPanel.addView(importIso);
-        importPanel.addView(importGame);   // advanced: folders already prepared elsewhere
-        importPanel.addView(importAssets);
         importPanel.addView(deleteData);
         FrameLayout.LayoutParams importParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -241,7 +235,7 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseIso() {
-        if (importing) return;
+        if (ImportService.running) return;
         nativeStopEngine();
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -252,83 +246,48 @@ public final class MainActivity extends Activity {
 
     private void startIsoImport(Uri isoUri) {
         File appRoot = new File(getFilesDir(), "DragonLR");
+        if (ImportService.running) return;
         if (appRoot.getUsableSpace() < NEEDED_FREE_BYTES) {
             showImportError("Espacio insuficiente",
                     String.format("Hacen falta unos %d GB libres y hay %.1f GB.", NEEDED_FREE_BYTES >> 30, appRoot.getUsableSpace() / 1073741824.0));
             return;
         }
-        importing = true;
-        try {
-            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
-            importWakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "dragonlr:import");
-            importWakeLock.acquire(3 * 60 * 60 * 1000L);
-        } catch (Exception e) { AppLog.log("import", "wake lock: " + e); }
-        AppLog.log("import", "start, ISO " + isoUri + ", free " + (appRoot.getUsableSpace() >> 20) + " MB");
-        File marker = new File(appRoot, ".import-in-progress");
-        try { marker.createNewFile(); } catch (IOException ignored) { }
+        try { getContentResolver().takePersistableUriPermission(isoUri, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { }
+        try { new File(appRoot, ".import-in-progress").createNewFile(); } catch (IOException ignored) { }
+        AppLog.log("import", "requested, ISO " + isoUri);
         rendererStatus.setText("Preparando la importación…");
-        importExecutor.execute(() -> {
-            ParcelFileDescriptor pfd = null;
-            File copy = null;
-            try {
-                pfd = getContentResolver().openFileDescriptor(isoUri, "r");
-                if (pfd == null) throw new IOException("No se pudo abrir la ISO seleccionada");
-                String isoPath = "/proc/self/fd/" + pfd.getFd();
-                try { Os.lseek(pfd.getFileDescriptor(), 0, OsConstants.SEEK_END); Os.lseek(pfd.getFileDescriptor(), 0, OsConstants.SEEK_SET); }
-                catch (Exception notSeekable) {   // cloud/streamed provider: a private temporary copy is needed
-                    copy = new File(getCacheDir(), "import.iso");
-                    copyDocumentFile(isoUri, copy);
-                    isoPath = copy.getAbsolutePath();
-                }
-                File eboot = new File(appRoot, "private/EBOOT.elf");
-                String ebootPath = "";
-                try {   // private builds carry the decrypted EBOOT of the owner's game as an asset
-                    copyAssetTree("private/EBOOT.elf", eboot, true);
-                    if (eboot.isFile()) ebootPath = eboot.getAbsolutePath();
-                } catch (IOException none) { /* public builds have none */ }
-
-                if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
-                final ImportProgress cb = (stage, index, count, fraction, text) -> { AppLog.log("import/" + stage, (fraction >= 0 ? Math.round(fraction * 100) + "% " : "") + text); runOnUiThread(() -> {
-                    String pct = fraction >= 0 ? String.format(" %d%%", Math.round(fraction * 100)) : "";
-                    rendererStatus.setText(String.format("Importando (%d/%d) %s%s\n%s", index, count, stage, pct, text == null ? "" : text));
-                }); };
-                PyObject entry = Python.getInstance().getModule("dragonlr_entry");
-                Map<PyObject, PyObject> result = entry.callAttr("run", isoPath, appRoot.getAbsolutePath(), ebootPath, cb).asMap();
-                boolean ok = false; String message = "", stage = "";
-                for (Map.Entry<PyObject, PyObject> e : result.entrySet()) {
-                    String k = e.getKey().toString();
-                    if (k.equals("ok")) ok = e.getValue().toBoolean();
-                    else if (k.equals("message")) message = e.getValue().toString();
-                    else if (k.equals("stage")) stage = e.getValue().toString();
-                    else AppLog.log("import/result", k + " = " + e.getValue());
-                }
-                final boolean fok = ok; final String fmsg = message, fstage = stage;
-                runOnUiThread(() -> finishIsoImport(fok, fstage, fmsg, marker));
-            } catch (Throwable error) {
-                Log.e("DragonLR", "Error importando la ISO", error);
-                AppLog.error("import", "exception", error);
-                runOnUiThread(() -> finishIsoImport(false, "app", String.valueOf(error.getMessage() != null ? error.getMessage() : error), marker));
-            } finally {
-                if (pfd != null) try { pfd.close(); } catch (IOException ignored) { }
-                if (copy != null) copy.delete();
-            }
-        });
+        Intent svc = new Intent(this, ImportService.class).setData(isoUri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        ImportService.finished = false;
+        startForegroundService(svc);
+        pollImport();
     }
 
-    private void finishIsoImport(boolean ok, String stage, String message, File marker) {
-        importing = false;
-        if (importWakeLock != null && importWakeLock.isHeld()) importWakeLock.release();
-        AppLog.log("import", (ok ? "OK" : "FAILED at " + stage + ": " + message));
-        if (ok) marker.delete();
+    private void pollImport() {
+        handler.removeCallbacks(importPoll);
+        handler.postDelayed(importPoll, 400);
+    }
+
+    private final Runnable importPoll = new Runnable() {
+        @Override public void run() {
+            if (ImportService.running) {
+                rendererStatus.setText(ImportService.statusLine());
+                handler.postDelayed(this, 500);
+            } else if (ImportService.finished) {
+                ImportService.finished = false;
+                finishIsoImport(ImportService.ok, ImportService.stage, ImportService.message);
+            }
+        }
+    };
+
+    private void finishIsoImport(boolean ok, String stage, String message) {
         updateImportPanelVisibility();
         if (ok) {
             rendererStatus.setText("Datos listos. Iniciando DragonLR…");
-            if (surfaceReady) nativeStartEngine();
+            if (surfaceReady) { nativeStopEngine(); nativeStartEngine(); }
             refreshRendererInfo();
         } else {
-            rendererStatus.setText("La importación falló en «" + stage + "». Se puede reintentar: se reanuda desde cero sin tocar tu ISO.");
+            rendererStatus.setText("La importación falló en «" + stage + "». Pulsa «Importar ISO» para reintentar (tu ISO no se modifica).");
             showImportError("Error al importar (" + stage + ")", message);
-            if (surfaceReady) nativeStartEngine();
         }
     }
 
@@ -568,6 +527,11 @@ public final class MainActivity extends Activity {
 
     private void sendGamepadState() {
         nativeSetGamepadState(gamepadButtons | gamepadAxisButtons, gamepadX, gamepadY);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (ImportService.running || ImportService.finished) pollImport();
     }
 
     @Override protected void onPause() {

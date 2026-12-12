@@ -89,7 +89,8 @@ void engine_loop() {
     const std::string assets_dir = app_root + "/assets";
     const bool data_ready =
             std::filesystem::is_regular_file(game_dir + "/EBOOT.OLD") &&
-            std::filesystem::is_directory(assets_dir + "/Packfile");
+            std::filesystem::is_directory(assets_dir + "/Packfile") &&
+            !std::filesystem::exists(app_root + "/.import-in-progress");   // partial assets of an unfinished import
 
     if (!data_ready) {
         nlog(ANDROID_LOG_INFO, "Game data not imported; showing Android platform test");

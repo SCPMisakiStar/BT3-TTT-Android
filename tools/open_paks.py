@@ -1738,7 +1738,11 @@ def main():
             res = list(ex.map(_pk_uno, orden, chunksize=1))
     else:
         _pk_init(raiz, reglas, porcuenta, plantillas, a.conservar)
-        res = [_pk_uno(x) for x in orden]
+        res = []
+        for k, x in enumerate(orden):
+            res.append(_pk_uno(x))
+            if k % 25 == 0:
+                print('== pak %d/%d (%.0f s)' % (k + 1, len(orden), time.time() - t0), flush=True)
     por_rel = dict(zip(orden, res))
     for h, di, de, si in (por_rel[x] for x in con_pak):   # results in the manifest order, as before
         hechos.update(h); distintos += di; desorden += de; sin.update(si)
