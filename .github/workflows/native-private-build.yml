@@ -3,8 +3,8 @@ name: Native TTT build (PRIVATE repo only)
 # Builds the fully native APK (static recompilation -> C++ -> NDK ARM64) from YOUR OWN game files.
 # It refuses to run in a public repository: the generated C++ and the assets are derived from a commercial game and must never be public.
 # Setup (all from a phone): fork/import this branch into a PRIVATE repo, create a release there with two files:
-#   game.iso      your own dump of ULUS10537
-#   EBOOT.elf     the decrypted EBOOT (e.g. PPSSPP's dump), only needed because the disc's own EBOOT is encrypted
+#   any *.iso     your own dump of ULUS10537
+#   any *EBOOT*   the decrypted EBOOT (ELF; e.g. PPSSPP's dump), only needed because the disc's own EBOOT is encrypted
 # then run this workflow with that release tag. Outputs are private workflow artifacts (7 days).
 on:
   workflow_dispatch:
@@ -45,11 +45,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/data"
-          gh release download "${{ inputs.release_tag }}" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/data" --pattern game.iso --pattern EBOOT.elf
+          gh release download "${{ inputs.release_tag }}" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/data" --pattern '*.iso' --pattern '*EBOOT*'
           ls -l "$RUNNER_TEMP/data"
+          ISO=$(ls "$RUNNER_TEMP"/data/*.iso | head -1); EB=$(ls "$RUNNER_TEMP"/data/*EBOOT* | head -1)
+          echo "TTT_ISO_FILE=$ISO" >> "$GITHUB_ENV"; echo "TTT_EBOOT_FILE=$EB" >> "$GITHUB_ENV"
+          head -c 4 "$EB" | od -An -c | grep -q 'E   L   F' || { echo "::error::the EBOOT in the release is not a decrypted ELF (needs the dump from PPSSPP)"; exit 1; }
       - name: Patch, analyse, generate C++ and extract assets
         run: |
-          python3 tools/android_prepare.py --iso "$RUNNER_TEMP/data/game.iso" --eboot "$RUNNER_TEMP/data/EBOOT.elf" --assets
+          python3 tools/android_prepare.py --iso "$TTT_ISO_FILE" --eboot "$TTT_EBOOT_FILE" --assets
           ls generated/src | wc -l
       - name: Build the native APK
         working-directory: android
