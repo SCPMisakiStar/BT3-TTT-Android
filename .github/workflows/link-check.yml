@@ -1,0 +1,58 @@
+name: Android runtime link check (stub game data)
+
+# Links the whole runtime for Android against EMPTY game tables, so missing symbols and platform gaps show up without any
+# game data. The stub is made here from recomp.txt only (public port data), never from an ISO, and is not committed.
+on:
+  push:
+    branches:
+      - android-ttt
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  link:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android SDK, NDK and CMake
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - name: Make stub generated sources (game_data.cpp from the generator's own code, empty tables)
+        run: |
+          mkdir -p generated/src
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0, 'recompiler')
+          import generator
+          from game_data import GAME
+          open('generated/src/game_data.cpp', 'w').write(generator.game_data_cpp(generator.load_game(GAME)))
+          open('generated/src/tablas.cpp', 'w').write('''#include "psp.h"
+          const Bank BANKS[1] = {{"stub", -1, nullptr, 0}};
+          const int BANKS_N = 0;
+          const Import IMPORTS[1] = {{"", 0u, "", 0u}};
+          const int IMPORTS_N = 0;
+          ''')
+          PY
+          ls generated/src
+      - name: Compile and link the native library (OpenGL ES rasterizer off)
+        id: link
+        continue-on-error: true
+        working-directory: android
+        run: gradle --no-daemon --warning-mode none :app:buildCMakeDebug[arm64-v8a] 2>&1 | tee "$RUNNER_TEMP/link.log"
+      - name: Summary of errors
+        if: always()
+        run: |
+          grep -E "error:|undefined (symbol|reference)|ld.lld: error" "$RUNNER_TEMP/link.log" | sed -E 's/^[^ ]*:[0-9]+:[0-9]+: //' | sort | uniq -c | sort -rn | head -60 || true
+          echo "link step outcome: ${{ steps.link.outcome }}"

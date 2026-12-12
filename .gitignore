@@ -33,3 +33,17 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Derived from the user's own copy of the game (ISO): never committed. They are made locally by tools/android_prepare.py
+# (the Android build runs it when an ISO is configured) and contain the game's recompiled code and data.
+/game/
+/assets/
+/generated/
+/build_state.json
+/toolchain/
+*.iso
+*.cso
+*.EBOOT
+EBOOT.*
+__pycache__/
+*.pyc

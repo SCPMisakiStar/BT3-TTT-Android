@@ -4,7 +4,9 @@ project(dragonlr_android LANGUAGES C CXX)
 
 set(DRAGONLR_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../../../")
 set(RUNTIME_DIR "${DRAGONLR_ROOT}/runtime")
-set(GENERATED_DIR "${DRAGONLR_ROOT}/generated/src")
+# generated/src is made locally from the user's own ISO (tools/android_prepare.py, run by the Gradle task prepareTttData) and is git-ignored
+set(GENERATED_DIR "${DRAGONLR_ROOT}/generated/src" CACHE PATH "Recompiled game sources")
+option(TTT_GLES_RASTER "Use the OpenGL ES rasterizer instead of the CPU one (experimental)" OFF)
 
 add_library(dragonlr_android SHARED
     native-lib.cpp
@@ -30,6 +32,18 @@ if(EXISTS "${GENERATED_DIR}/game_data.cpp" AND EXISTS "${GENERATED_DIR}/tablas.c
         "${RUNTIME_DIR}/net/udp.cpp"
         ${GAME_GENERATED_SOURCES}
     )
+    # libjuice (ICE for online play), built as C like the desktop Makefile does
+    file(GLOB JUICE_SOURCES "${RUNTIME_DIR}/net/juice/*.c")
+    add_library(juice_static STATIC ${JUICE_SOURCES})
+    target_include_directories(juice_static PRIVATE "${RUNTIME_DIR}/net/juice")
+    target_compile_definitions(juice_static PRIVATE JUICE_STATIC NO_SERVER)
+    target_compile_options(juice_static PRIVATE -O2 -w)
+    target_link_libraries(dragonlr_android PRIVATE juice_static)
+    # the generated game code is huge: -O1 like the desktop build (half the compile time)
+    set_source_files_properties(${GAME_GENERATED_SOURCES} PROPERTIES COMPILE_OPTIONS "-O1")
+    if(TTT_GLES_RASTER)
+        target_compile_definitions(dragonlr_android PRIVATE TTT_ANDROID_GLES_RASTER=1)
+    endif()
     target_include_directories(dragonlr_android PRIVATE "${GENERATED_DIR}")
     target_compile_definitions(dragonlr_android PRIVATE DRAGONLR_RUNTIME_AVAILABLE=1)
     message(STATUS "DragonLR: generated TTT runtime sources found; enabling Android runtime")

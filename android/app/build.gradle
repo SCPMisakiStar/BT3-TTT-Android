@@ -61,6 +61,24 @@ tasks.register("copyDragonLRSupportAssets", Copy) {
     into(new File(dragonlrSupportAssets, "games/ttt"))
 }
 
+// The recompiled game (generated/src) comes from the user's own ISO and is never committed. When the ISO is given
+// (-Pttt.iso=..., ttt.iso in local.properties, or TTT_ISO) the build makes it here, before CMake compiles it; without an ISO
+// nothing runs and CMake builds the test shell (this is what CI does).
+def tttIso = {
+    def p = project.findProperty("ttt.iso") ?: System.getenv("TTT_ISO")
+    if (!p) {
+        def lp = new File(rootProject.projectDir, "local.properties")
+        if (lp.exists()) { def props = new Properties(); lp.withInputStream { props.load(it) }; p = props.getProperty("ttt.iso") }
+    }
+    return p
+}
+tasks.register("prepareTttData", Exec) {
+    def iso = tttIso()
+    onlyIf { iso != null && new File(iso).isFile() }
+    workingDir dragonlrRepoRoot
+    commandLine "python3", new File(dragonlrRepoRoot, "tools/android_prepare.py").absolutePath, "--iso", (iso ?: "")
+}
+
 tasks.named("preBuild").configure {
-    dependsOn("copyDragonLRSupportAssets")
+    dependsOn("copyDragonLRSupportAssets", "prepareTttData")
 }

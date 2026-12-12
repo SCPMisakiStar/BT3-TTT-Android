@@ -62,7 +62,7 @@ jobs:
             {
               echo "### Android test-shell build only"
               echo "Generated TTT sources are absent. The APK validates the Android shell, EGL, JNI and native build setup; it is **not a playable game build**."
-              echo "Prepare the game locally with the repository tools before committing the generated source files if you want CI to compile the full runtime."
+              echo "The recompiled game is made locally from your own ISO (python3 tools/android_prepare.py --iso ..., or -Pttt.iso=... / TTT_ISO for Gradle) and is never committed."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
