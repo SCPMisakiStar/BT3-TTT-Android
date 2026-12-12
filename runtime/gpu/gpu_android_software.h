@@ -133,5 +133,11 @@ static bool glr_m3d_paste(int, int, int, int, int, bool = false) { return false;
 static bool glr_m3d_under(int, int, int, int) { return false; }
 static bool glr_m3d_zoom(int, int, int, int, int, float, float, float, int) { return false; }
 
+
+// GPU-resident vertex worker modes belong to the desktop GL submission path.
+// Keep them off until an Android-native submission backend exists.
+static bool gv_df_on() { return false; }
+static bool gv_mt_on() { return false; }
+
 // Native submesh grouping depends on the desktop GL resident-mesh backend.
 static int nf_grp_var = 0;
