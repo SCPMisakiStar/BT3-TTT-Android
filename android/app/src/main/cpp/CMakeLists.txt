@@ -26,7 +26,6 @@ if(EXISTS "${GENERATED_DIR}/game_data.cpp" AND EXISTS "${GENERATED_DIR}/tablas.c
         "${RUNTIME_DIR}/core/hooks.cpp"
         "${RUNTIME_DIR}/core/threads.cpp"
         "${RUNTIME_DIR}/cpu/vfpu.cpp"
-        "${RUNTIME_DIR}/cpu/mips_interpreter.cpp"
         "${RUNTIME_DIR}/gpu/ge.cpp"
         "${RUNTIME_DIR}/gpu/gpu.cpp"
         "${RUNTIME_DIR}/net/online.cpp"
