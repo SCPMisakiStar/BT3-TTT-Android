@@ -4,7 +4,7 @@ Este directorio contiene el proyecto Android, separado de las herramientas de PC
 
 ## Estado actual
 
-**Etapa 2 — backend Android, enlace condicional del runtime e importación de datos.**
+**Etapa 2 — runtime Android con verificación de compilación NDK y ruta GE por software.**
 
 Implementado en el repositorio:
 
@@ -17,10 +17,14 @@ Implementado en el repositorio:
 - Copia inicial de los recursos de soporte de `games/ttt`.
 - Importación de las carpetas `game/` y `assets/` mediante el selector de carpetas de Android.
 - CMake incorpora el runtime y las fuentes generadas cuando encuentra `generated/src/game_data.cpp` y `generated/src/tablas.cpp`. Si no están, compila el shell de prueba.
+- `runtime/gpu/gpu_android_software.h` aporta el estado compartido que necesita `gpu.cpp` en Android y desactiva las rutas que requieren el renderer acelerado de escritorio.
+- El workflow de CI ha compilado correctamente con Android NDK (ARM64, API 29) las unidades nativas del runtime, incluido `runtime/gpu/gpu.cpp`.
 
 La implementación Win32 de `runtime/ui/window.cpp` se conserva. Sus stubs genéricos quedan excluidos en Android.
 
-**No he podido compilar este proyecto con Android NDK ni probarlo en un teléfono durante esta sesión.** Por eso todavía no afirmo que la APK sea jugable ni que el runtime completo compile sin errores.
+**Límite actual del renderer:** Android usa la ruta GE por software de la CPU y presenta su framebuffer mediante EGL/OpenGL ES. Esto no equivale a portar el rasterizador acelerado de Windows a GLES. Los pases de postprocesado y algunos efectos BT3 que dependen de ese renderer todavía no están disponibles en esta ruta. Vulkan tampoco está implementado.
+
+La comprobación NDK valida compilación de sintaxis de las unidades nativas; no demuestra que el runtime esté enlazado con datos generados, que el juego sea jugable ni que funcione correctamente en un teléfono. Aún falta la prueba en dispositivo.
 
 ## Requisitos
 
@@ -66,8 +70,9 @@ No se incluye ni se redistribuye una ISO ni contenido extraído protegido del ju
 
 ## Trabajo pendiente
 
-1. Compilar el target completo con NDK y corregir cualquier error real de compilación.
-2. Validar la ruta del renderizador GE software y el escalado de imagen en GLES 3.0.
-3. Probar controles táctiles y mandos con el runtime activo.
-4. Validar AAudio, latencia, pausas y reanudación; añadir vibración.
-5. Perfilar memoria y rendimiento en dispositivos ARM64, empezando por el Infinix Note 8.
+1. Enlazar el runtime completo con las fuentes generadas y los datos preparados del juego.
+2. Validar en dispositivo la ruta GE por software, el framebuffer y el escalado de imagen en GLES 3.0.
+3. Medir rendimiento; el GE por software puede ser demasiado lento para algunos dispositivos y escenas.
+4. Probar controles táctiles y mandos con el runtime activo.
+5. Validar AAudio, latencia, pausas y reanudación; añadir vibración.
+6. Portar posteriormente el rasterizador acelerado a GLES sin romper Windows.
