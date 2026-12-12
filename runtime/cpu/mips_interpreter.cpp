@@ -66,7 +66,9 @@ bool MipsInterpreter::step() {
     if (is_delay_slot) {
         if (branch_pending_) return fail("control transfer in delay slot", instruction);
         pc_ = delayed_target;
-    } else if (!branch_pending_) {
+    } else {
+        // The next instruction is always the delay slot when a branch was
+        // scheduled; otherwise this is ordinary sequential execution.
         pc_ = here + 4;
     }
     c_.r[0] = 0;
