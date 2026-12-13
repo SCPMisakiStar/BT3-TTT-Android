@@ -104,4 +104,21 @@ private:
     std::map<std::string, Entry> index_;
 };
 
+// Looks for the game executable inside PSP_GAME/SYSDIR and reports what the engine can do with it. Nothing is read beyond 4 magic bytes.
+struct ExeReport { std::string path; ExeKind kind = ExeKind::Unknown; bool processable = false; std::string message; };
+inline ExeReport detect_executable(IsoVolume& v) {
+    static const char* candidates[] = {"PSP_GAME/SYSDIR/EBOOT.OLD", "PSP_GAME/SYSDIR/EBOOT.BIN", "PSP_GAME/SYSDIR/BOOT.BIN"};
+    ExeReport r; bool found = false;
+    for (const char* c : candidates) {
+        const Entry* e = v.find(c); if (!e) continue;
+        found = true; ExeKind k = v.classify(*e);
+        if (k == ExeKind::PlainElf) { r.path = c; r.kind = k; r.processable = true; r.message = "plain executable found"; return r; }
+        if (r.path.empty()) { r.path = c; r.kind = k; }
+    }
+    if (!found) r.message = "no executable found in PSP_GAME/SYSDIR";
+    else if (r.kind == ExeKind::EncryptedPSP) r.message = "the executable on this disc is encrypted (~PSP); DragonLR does not decrypt, so this ISO is not supported";
+    else r.message = "the executable has an unrecognised format";
+    return r;
+}
+
 }  // namespace vfs

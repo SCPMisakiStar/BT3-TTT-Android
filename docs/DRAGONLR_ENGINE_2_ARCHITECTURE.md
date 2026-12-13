@@ -45,3 +45,16 @@ Each stage is reported as: compiled / tested in CI / tested on device.
 ## 8. Risks
 - Performance of a first-generation translator may be below the current static build.
 - ISOs with encrypted executables (including the retail dump used so far) will not run until the user provides a plain one by their own means.
+
+## 9. Audit: where the current port depends on the executable (read from the code)
+| Where | What it does | Dependency | Engine 2.0 alternative |
+|---|---|---|---|
+| `tools/build_from_iso.py` `read_iso` | reads `SYSDIR/EBOOT.OLD`, then `EBOOT.BIN`; if neither is a plain ELF, uses an external `--eboot` file; checks entry point 0x08804040 and a SHA prefix | external EBOOT as fallback; ULUS10537-specific constants | remove the `--eboot` path; report "encrypted, unsupported" (done in `vfs::detect_executable`); move game constants to a per-game profile |
+| `patchers/*.py` (60fps, roster, limits, border, name, unlock, boot) | patch bytes of the executable at fixed addresses | operate on the extracted ELF | apply as a patch table to the in-memory image after loading (address, expected bytes, new bytes), no file copy |
+| `recompiler/analyzer.py`, `generator.py` | read the ELF and overlays, emit C++ that is compiled with the NDK | build-time code derived from the game; needs the ELF in CI | replace by an on-device translator fed from the VFS (stage 4); the generator stays as a reference/test oracle only |
+| `runtime/core/main.cpp`, `native-lib.cpp` | load `game/EBOOT.OLD` as ELF; the generated code is linked in | needs an extracted copy on disk and generated units in the `.so` | load straight from the VFS entry into guest memory |
+| `ImportService.java`, `dragonlr_entry.py`, `android_import.py` | copy `private/EBOOT.elf` from APK assets and pass it to the importer | APK asset | delete once the native importer exists; private test builds are the only place it exists today |
+| `.github/workflows/native-private-build.yml` | downloads ISO + EBOOT from a private release | private data in CI | keep private, never on public branches |
+| `runtime/disc/*` | HLE disc layer, reads extracted `game/` and `assets/` | extracted tree | read through `vfs::IsoVolume` plus a cache dir for converted data |
+
+Conclusion: on `feature/android-engine-v2` the generic engine has no compile-time dependency on the executable, but it does not run a game yet: execution still needs the on-device translator (stage 4).

@@ -30,5 +30,7 @@ int main() {
     const vfs::Entry* e = v.find("PSP_GAME/eboot.bin"); CHECK(e);
     CHECK(v.classify(*e) == vfs::ExeKind::EncryptedPSP);
     CHECK(!v.find("nope"));
+    vfs::ExeReport rep = vfs::detect_executable(v);   // the synthetic disc has no SYSDIR executable
+    CHECK(!rep.processable && rep.path.empty());
     std::printf("iso_vfs_test OK\n"); return 0;
 }
