@@ -1,0 +1,11 @@
+name: VFS unit test (synthetic ISO)
+on:
+  push:
+    paths: ['runtime/vfs/**', 'tests/vfs/**', '.github/workflows/vfs-test.yml']
+  workflow_dispatch:
+jobs:
+  vfs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++17 -Wall -fsanitize=address,undefined -o vt tests/vfs/iso_vfs_test.cpp && ./vt
