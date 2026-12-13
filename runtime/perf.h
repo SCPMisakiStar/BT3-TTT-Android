@@ -1,4 +1,5 @@
 #pragma once
+#include <time.h>
 #include <cstdint>
 
 // Zone profiler. Flat model: one global active zone, every mark
@@ -160,7 +161,10 @@ inline void perf_reset() {
     perf_last = perf_clock();
 }
 
+inline double perf_cpu_prev = 0, perf_cpu_ms = 0;
+inline double perf_thread_cpu() { struct timespec ts; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts); return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6; }
 inline void perf_note_peak() {
+    { double c = perf_thread_cpu(); perf_cpu_ms = c - perf_cpu_prev; perf_cpu_prev = c; }   // CPU the game thread really used since the last frame
     perf_mark(perf_zone);
     if (perf_frame_hook) perf_frame_hook();
     double now_t = perf_seconds();
@@ -185,7 +189,7 @@ inline void perf_note_peak() {
             uint64_t tot = 0; for (int k = 0; k < PZ_N; k++) tot += p.z[k];
             double mpc = tot ? p.ms / (double)tot : 0;
             static const char* NZ[PZ_N] = {"generado", "resolucion", "hle", "ge", "raster", "texturas", "presenta", "planif", "espera", "intercambio"};
-            printf("pico: cuadro %llu %.1f ms | zonas:", (unsigned long long)p.frame, p.ms);
+            printf("pico: cuadro %llu %.1f ms (cpu del hilo %.1f) | zonas:", (unsigned long long)p.frame, p.ms, perf_cpu_ms);
             for (int k = 0; k < PZ_N; k++) if (p.z[k] * mpc >= 0.5) printf(" %s %.1f", NZ[k], p.z[k] * mpc);
             printf(" | partes:");
             for (int i = 0; i < perf_sub_n; i++) if (perf_sub[i].cyc * mpc >= 0.3) printf(" %s %.1f (%llu)", perf_sub[i].name, perf_sub[i].cyc * mpc, (unsigned long long)perf_sub[i].n);

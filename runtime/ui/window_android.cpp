@@ -457,33 +457,45 @@ int psp_window_bias(){return 0;}
 bool psp_window_dump_requested(){return false;}
 bool psp_window_scene_requested(){return false;}
 bool psp_window_lod_toggle(){return false;}
-void psp_window_osk_open(const char* title,const char* initial,int cap){
-    osk_st.store(0,std::memory_order_release);
-    bool shown=false;
-    if(g_vm&&g_main_cls){
-        JNIEnv* env=nullptr; bool attached=false;
-        if(g_vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){
-            if(g_vm->AttachCurrentThread(&env,nullptr)==JNI_OK) attached=true; else env=nullptr;
-        }
-        if(env){
+// The game runs on fibers with their own (mmap'ed) stacks and ART cannot run JNI calls on a stack that is not the thread's own,
+// so the call to Java is made by a small helper thread; the game only posts the request and polls psp_window_osk_state.
+namespace {
+struct OskReq{ std::string title,initial; int cap=31; };
+std::mutex osk_req_mutex; std::condition_variable osk_req_cv;
+bool osk_req_pending=false, osk_worker_started=false; OskReq osk_req;
+void osk_finish_default(const std::string& initial){
+    { std::lock_guard<std::mutex> lock(osk_mutex); osk_text=initial; }
+    osk_st.store(1,std::memory_order_release);   // no dialog possible: keep the current name instead of reporting "cancelled"
+}
+void osk_worker(){
+    JNIEnv* env=nullptr;
+    const bool attached=g_vm&&g_vm->AttachCurrentThread(&env,nullptr)==JNI_OK;
+    for(;;){
+        OskReq r;
+        { std::unique_lock<std::mutex> lock(osk_req_mutex); osk_req_cv.wait(lock,[]{return osk_req_pending;}); r=osk_req; osk_req_pending=false; }
+        bool shown=false;
+        if(attached&&env&&g_main_cls){
             jmethodID m=env->GetStaticMethodID(g_main_cls,"showTextDialog","(Ljava/lang/String;Ljava/lang/String;I)V");
             if(m){
-                jstring t=env->NewStringUTF(title?title:""); jstring i=env->NewStringUTF(initial?initial:"");
-                env->CallStaticVoidMethod(g_main_cls,m,t,i,static_cast<jint>(cap));
+                jstring t=env->NewStringUTF(r.title.c_str()); jstring i=env->NewStringUTF(r.initial.c_str());
+                env->CallStaticVoidMethod(g_main_cls,m,t,i,static_cast<jint>(r.cap));
                 env->DeleteLocalRef(t); env->DeleteLocalRef(i);
                 shown=!env->ExceptionCheck();
             }
             if(env->ExceptionCheck()) env->ExceptionClear();
-            if(attached) g_vm->DetachCurrentThread();
         }
-    }
-    if(!shown){   // no dialog possible: keep the current name instead of reporting "cancelled" (that sent the game back to the title)
-        { std::lock_guard<std::mutex> lock(osk_mutex); osk_text=initial?initial:""; }
-        osk_st.store(1,std::memory_order_release);
+        if(!shown) osk_finish_default(r.initial);
     }
 }
-void psp_window_text_capture(int){}
-int psp_window_text_pop(){return 0;}
+}
+void psp_window_osk_open(const char* title,const char* initial,int cap){
+    osk_st.store(0,std::memory_order_release);
+    std::lock_guard<std::mutex> lock(osk_req_mutex);
+    osk_req.title=title?title:""; osk_req.initial=initial?initial:""; osk_req.cap=cap>0?cap:31;
+    osk_req_pending=true;
+    if(!osk_worker_started){ osk_worker_started=true; std::thread(osk_worker).detach(); }
+    osk_req_cv.notify_one();
+}
 int psp_window_osk_state(char* out,int cap){
     if(out&&cap>0){ std::lock_guard<std::mutex> lock(osk_mutex); snprintf(out,static_cast<size_t>(cap),"%s",osk_text.c_str()); }
     return osk_st.load(std::memory_order_acquire);

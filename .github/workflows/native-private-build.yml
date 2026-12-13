@@ -72,6 +72,11 @@ jobs:
                   cmd = e.get('command') or ' '.join(e['arguments'])
                   print(e['file'].split('/')[-1], re.findall(r' -O[0-3sz]\b| -g\w*', cmd))
           PY
+      - name: APK size breakdown (largest entries)
+        run: |
+          f=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)
+          ls -l "$f"
+          unzip -lv "$f" | sort -k1 -n -r | head -25
       - name: Check the APK really contains the game runtime
         run: |
           f=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)

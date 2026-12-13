@@ -8,7 +8,8 @@ set(CMAKE_C_FLAGS_DEBUG "-O2 -g0 -DNDEBUG" CACHE STRING "" FORCE)
 set(CMAKE_CXX_FLAGS_DEBUG "-O2 -g0 -DNDEBUG" CACHE STRING "" FORCE)
 # Setting the cache variable proved not to be enough on the device (same timings as -O0), so also pass -O2 as a plain compile option:
 # those come after the per-config flags on the command line and win. Generated game units still override this with -O1 below.
-add_compile_options(-O2)
+add_compile_options(-O2 -g0)
+add_link_options(-Wl,--strip-all -Wl,--gc-sections)   # the debug APK was shipping debug info; smaller APK, same code
 
 set(DRAGONLR_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../../../")
 set(RUNTIME_DIR "${DRAGONLR_ROOT}/runtime")
