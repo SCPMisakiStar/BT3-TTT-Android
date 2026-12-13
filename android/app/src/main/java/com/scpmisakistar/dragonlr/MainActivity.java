@@ -71,6 +71,8 @@ public final class MainActivity extends Activity {
     private static native void nativeSetTouchState(int buttons, int stickX, int stickY);
     private static native void nativeSetGamepadState(int buttons, int stickX, int stickY);
     private static native void nativeSetPaused(boolean paused);
+    private static native void nativeOskResult(String text, boolean ok);
+    private static MainActivity instance;
     private static native void nativeStartEngine();
     private static native void nativeStopEngine();
     private static native String nativeGetRendererInfo();
@@ -82,6 +84,7 @@ public final class MainActivity extends Activity {
         nativeStartLog(AppLog.path());
         AppLog.log("lifecycle", "onCreate");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        instance = this;
         nativeSetAppDataDir(getFilesDir().getAbsolutePath());
         try { Os.setenv("TTT_PRESENTER", getSharedPreferences("dragonlr", MODE_PRIVATE).getString("presenter", "gles"), true); } catch (Exception ignored) { }
         copyBundledSupportAssets();
@@ -166,6 +169,36 @@ public final class MainActivity extends Activity {
 
         setContentView(root);
         updateImportPanelVisibility();
+    }
+
+    // Called from the game thread (JNI) when the game opens its on-screen keyboard (player name). The game waits for nativeOskResult.
+    static void showTextDialog(final String title, final String initial, final int cap) {
+        final MainActivity a = instance;
+        if (a == null) { nativeOskResult(initial, true); return; }
+        a.runOnUiThread(() -> {
+            final android.widget.EditText input = new android.widget.EditText(a);
+            input.setSingleLine(true);
+            input.setText(initial);
+            input.setSelection(input.getText().length());
+            // the game stores one byte per character: plain ASCII only, at most `cap` characters
+            android.text.InputFilter ascii = (src, st, en, d, ds, de) -> {
+                StringBuilder sb = new StringBuilder();
+                for (int i = st; i < en; i++) { char c = src.charAt(i); if (c >= 32 && c < 127) sb.append(c); }
+                return sb.length() == en - st ? null : sb.toString();
+            };
+            input.setFilters(new android.text.InputFilter[] { ascii, new android.text.InputFilter.LengthFilter(Math.max(1, cap)) });
+            final boolean[] answered = { false };
+            AlertDialog dlg = new AlertDialog.Builder(a).setTitle(title).setView(input).setCancelable(false)
+                    .setPositiveButton("Aceptar", (d, w) -> {
+                        answered[0] = true;
+                        String t = input.getText().toString().trim();
+                        nativeOskResult(t.isEmpty() ? initial : t, true);
+                    })
+                    .setNegativeButton("Cancelar", (d, w) -> { answered[0] = true; nativeOskResult("", false); })
+                    .create();
+            dlg.setOnDismissListener(d -> { if (!answered[0]) nativeOskResult("", false); });
+            dlg.show();
+        });
     }
 
     private void showMainMenu() {

@@ -61,6 +61,17 @@ jobs:
       - name: Build the native APK
         working-directory: android
         run: gradle --no-daemon --stacktrace assembleDebug
+      - name: Show the real native compile flags (the speed-critical files must say -O2)
+        run: |
+          f=$(find android/app/.cxx -name compile_commands.json | head -1)
+          echo "compile_commands: $f"
+          python3 - "$f" <<'PY'
+          import json, re, sys
+          for e in json.load(open(sys.argv[1])):
+              if e['file'].endswith(('window_android.cpp', 'gpu/gpu.cpp', 'at3conv.cpp', 'threads.cpp')):
+                  cmd = e.get('command') or ' '.join(e['arguments'])
+                  print(e['file'].split('/')[-1], re.findall(r' -O[0-3sz]\b| -g\w*', cmd))
+          PY
       - name: Check the APK really contains the game runtime
         run: |
           f=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)

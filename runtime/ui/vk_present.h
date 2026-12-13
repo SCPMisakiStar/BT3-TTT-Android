@@ -236,7 +236,7 @@ inline bool init(ANativeWindow* win) {
 }
 
 // pixels: BGRA bytes (the CPU frame as the game keeps it) or nullptr to show the last frame again. Returns false when nothing was shown.
-inline bool present(const uint32_t* pixels, int w, int h) {
+inline bool present_impl(const uint32_t* pixels, int w, int h) {
     if (!S.ready || S.surf == VK_NULL_HANDLE) return false;
     if (S.needSwapchain || S.sc == VK_NULL_HANDLE) { if (!make_swapchain()) return false; }
     if (pixels && (w != S.cw || h != S.ch || S.canvas == VK_NULL_HANDLE)) { if (w <= 0 || h <= 0 || !make_canvas(w, h)) return false; }
@@ -252,7 +252,12 @@ inline bool present(const uint32_t* pixels, int w, int h) {
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(S.cb, &bi);
     if (pixels) {
-        memcpy(S.map, pixels, (size_t)S.cw * S.ch * 4);
+        // the game's frame has no meaningful alpha (often 0): force it opaque, the swapchain may use INHERIT/premultiplied alpha
+        {
+            uint32_t* d = (uint32_t*)S.map;
+            const size_t cnt = (size_t)S.cw * S.ch;
+            for (size_t i = 0; i < cnt; i++) d[i] = pixels[i] | 0xFF000000u;
+        }
         barrier(S.cb, S.canvas, S.canvasLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
                 VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
         VkBufferImageCopy bc{}; bc.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -265,7 +270,7 @@ inline bool present(const uint32_t* pixels, int w, int h) {
     VkImage im = S.imgs[idx];
     barrier(S.cb, im, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-    VkClearColorValue black{}; VkImageSubresourceRange rng{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkClearColorValue black{}; black.float32[3] = 1.0f; VkImageSubresourceRange rng{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCmdClearColorImage(S.cb, im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &rng);
     // keep the picture's aspect ratio
     int dw = (int)S.ext.width, dh = (int)S.ext.height, dx = 0, dy = 0;
@@ -321,3 +326,14 @@ inline void shutdown() {
     S = State{};
 }
 } // namespace vkp
+
+namespace vkp {
+// same as present_impl, but reports the first failures and the first success so the log shows what happened
+inline bool present(const uint32_t* pixels, int w, int h) {
+    static int fails = 0, oks = 0;
+    bool r = present_impl(pixels, w, h);
+    if (r) { if (oks++ == 0) log("primer cuadro presentado (%dx%d, lienzo %dx%d, cadena %ux%u)", w, h, S.cw, S.ch, S.ext.width, S.ext.height); }
+    else if (pixels && fails++ < 8) log("present fallo (cuadro %dx%d, swapchain %d, superficie %d, necesita cadena %d)", w, h, S.sc != VK_NULL_HANDLE, S.surf != VK_NULL_HANDLE, (int)S.needSwapchain);
+    return r;
+}
+}

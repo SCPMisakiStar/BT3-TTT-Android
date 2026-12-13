@@ -36,6 +36,11 @@ EGLContext context = EGL_NO_CONTEXT;
 EGLConfig egl_config = nullptr;
 std::atomic<unsigned> window_gen{0};   // bumped whenever Java hands us a different (or no) Surface
 unsigned egl_gen = 0;                  // generation the current EGLSurface was made for
+JavaVM* g_vm=nullptr;                  // for the name dialog (called from the game thread)
+jclass g_main_cls=nullptr;
+std::atomic<int> osk_st{2};            // 0 dialog open, 1 accepted, 2 cancelled (the game reads this)
+std::mutex osk_mutex;
+std::string osk_text;
 bool use_vk=false;                     // Vulkan presenter instead of EGL/GLES (opt-in, TTT_PRESENTER=vulkan)
 unsigned vk_gen=0;
 std::atomic<bool> g_paused{false};     // the game waits at the next frame boundary while the app has no Surface
@@ -216,7 +221,9 @@ void destroy_egl() {
 } // namespace
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_scpmisakistar_dragonlr_MainActivity_nativeSetSurface(JNIEnv* env,jclass,jobject java_surface) {
+Java_com_scpmisakistar_dragonlr_MainActivity_nativeSetSurface(JNIEnv* env,jclass cls,jobject java_surface) {
+    if(!g_vm) env->GetJavaVM(&g_vm);
+    if(!g_main_cls) g_main_cls=static_cast<jclass>(env->NewGlobalRef(cls));
     ANativeWindow* next=java_surface?ANativeWindow_fromSurface(env,java_surface):nullptr;
     {
         std::lock_guard<std::mutex> lock(surface_mutex);
@@ -228,6 +235,13 @@ Java_com_scpmisakistar_dragonlr_MainActivity_nativeSetSurface(JNIEnv* env,jclass
         }
     }
     surface_ready.notify_all();
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_scpmisakistar_dragonlr_MainActivity_nativeOskResult(JNIEnv* env,jclass,jstring text,jboolean ok) {
+    std::string value;
+    if(text){ const char* u=env->GetStringUTFChars(text,nullptr); if(u){ value=u; env->ReleaseStringUTFChars(text,u); } }
+    { std::lock_guard<std::mutex> lock(osk_mutex); osk_text=value; }
+    osk_st.store(ok==JNI_TRUE?1:2,std::memory_order_release);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_scpmisakistar_dragonlr_MainActivity_nativeSetPaused(JNIEnv*,jclass,jboolean paused) {
@@ -443,10 +457,37 @@ int psp_window_bias(){return 0;}
 bool psp_window_dump_requested(){return false;}
 bool psp_window_scene_requested(){return false;}
 bool psp_window_lod_toggle(){return false;}
-void psp_window_osk_open(const char*,const char*,int){}
+void psp_window_osk_open(const char* title,const char* initial,int cap){
+    osk_st.store(0,std::memory_order_release);
+    bool shown=false;
+    if(g_vm&&g_main_cls){
+        JNIEnv* env=nullptr; bool attached=false;
+        if(g_vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK){
+            if(g_vm->AttachCurrentThread(&env,nullptr)==JNI_OK) attached=true; else env=nullptr;
+        }
+        if(env){
+            jmethodID m=env->GetStaticMethodID(g_main_cls,"showTextDialog","(Ljava/lang/String;Ljava/lang/String;I)V");
+            if(m){
+                jstring t=env->NewStringUTF(title?title:""); jstring i=env->NewStringUTF(initial?initial:"");
+                env->CallStaticVoidMethod(g_main_cls,m,t,i,static_cast<jint>(cap));
+                env->DeleteLocalRef(t); env->DeleteLocalRef(i);
+                shown=!env->ExceptionCheck();
+            }
+            if(env->ExceptionCheck()) env->ExceptionClear();
+            if(attached) g_vm->DetachCurrentThread();
+        }
+    }
+    if(!shown){   // no dialog possible: keep the current name instead of reporting "cancelled" (that sent the game back to the title)
+        { std::lock_guard<std::mutex> lock(osk_mutex); osk_text=initial?initial:""; }
+        osk_st.store(1,std::memory_order_release);
+    }
+}
 void psp_window_text_capture(int){}
 int psp_window_text_pop(){return 0;}
-int psp_window_osk_state(char* out,int cap){if(out&&cap>0)out[0]=0;return 2;}
+int psp_window_osk_state(char* out,int cap){
+    if(out&&cap>0){ std::lock_guard<std::mutex> lock(osk_mutex); snprintf(out,static_cast<size_t>(cap),"%s",osk_text.c_str()); }
+    return osk_st.load(std::memory_order_acquire);
+}
 bool psp_window_clock_requested(){return false;}
 bool psp_window_rate_requested(){return false;}
 bool psp_window_pos_requested(){return false;}

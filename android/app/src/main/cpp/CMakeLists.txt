@@ -6,6 +6,9 @@ project(dragonlr_android LANGUAGES C CXX)
 # the scheduler and the ATRAC3 decoder ran ~10x slower than they should (6 fps in the user's log). Optimise every config.
 set(CMAKE_C_FLAGS_DEBUG "-O2 -g0 -DNDEBUG" CACHE STRING "" FORCE)
 set(CMAKE_CXX_FLAGS_DEBUG "-O2 -g0 -DNDEBUG" CACHE STRING "" FORCE)
+# Setting the cache variable proved not to be enough on the device (same timings as -O0), so also pass -O2 as a plain compile option:
+# those come after the per-config flags on the command line and win. Generated game units still override this with -O1 below.
+add_compile_options(-O2)
 
 set(DRAGONLR_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../../../")
 set(RUNTIME_DIR "${DRAGONLR_ROOT}/runtime")
