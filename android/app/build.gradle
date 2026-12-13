@@ -41,6 +41,13 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging true            // compress the .so files inside the APK (smaller download; installed size is the same either way)
+            excludes += ["**/libssl_python.so", "**/libsqlite3_python.so"]   // the importer imports neither ssl nor sqlite3
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix ".debug"
