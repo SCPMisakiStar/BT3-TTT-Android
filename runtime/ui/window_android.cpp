@@ -496,6 +496,8 @@ void psp_window_osk_open(const char* title,const char* initial,int cap){
     if(!osk_worker_started){ osk_worker_started=true; std::thread(osk_worker).detach(); }
     osk_req_cv.notify_one();
 }
+void psp_window_text_capture(int){}
+int psp_window_text_pop(){return 0;}
 int psp_window_osk_state(char* out,int cap){
     if(out&&cap>0){ std::lock_guard<std::mutex> lock(osk_mutex); snprintf(out,static_cast<size_t>(cap),"%s",osk_text.c_str()); }
     return osk_st.load(std::memory_order_acquire);
