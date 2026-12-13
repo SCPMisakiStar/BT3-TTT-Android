@@ -69,11 +69,13 @@ find_library(android_native android REQUIRED)
 find_library(android_egl EGL REQUIRED)
 find_library(android_gles GLESv3 REQUIRED)
 find_library(android_aaudio aaudio REQUIRED)
+find_library(android_vulkan vulkan REQUIRED)
 
 target_link_libraries(dragonlr_android PRIVATE
     ${android_native}
     ${android_egl}
     ${android_gles}
     ${android_aaudio}
+    ${android_vulkan}
     ${android_log}
 )

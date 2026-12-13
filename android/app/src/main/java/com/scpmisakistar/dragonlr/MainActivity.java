@@ -83,6 +83,7 @@ public final class MainActivity extends Activity {
         AppLog.log("lifecycle", "onCreate");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         nativeSetAppDataDir(getFilesDir().getAbsolutePath());
+        try { Os.setenv("TTT_PRESENTER", getSharedPreferences("dragonlr", MODE_PRIVATE).getString("presenter", "gles"), true); } catch (Exception ignored) { }
         copyBundledSupportAssets();
         FrameLayout root = new FrameLayout(this);
 
@@ -153,8 +154,37 @@ public final class MainActivity extends Activity {
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         root.addView(importPanel, importParams);
 
+        // always-visible menu: renderer choice, log, delete data (the panel above is hidden once the game data is ready)
+        Button gear = new Button(this);
+        gear.setText("\u2699");
+        gear.setTextSize(18);
+        gear.setAlpha(0.55f);
+        gear.setOnClickListener(view -> showMainMenu());
+        FrameLayout.LayoutParams gearParams = new FrameLayout.LayoutParams(dp(52), dp(52), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        gearParams.setMargins(0, dp(6), 0, 0);
+        root.addView(gear, gearParams);
+
         setContentView(root);
         updateImportPanelVisibility();
+    }
+
+    private void showMainMenu() {
+        final android.content.SharedPreferences prefs = getSharedPreferences("dragonlr", MODE_PRIVATE);
+        final boolean vulkan = "vulkan".equals(prefs.getString("presenter", "gles"));
+        String[] items = {
+                "Renderizador: " + (vulkan ? "Vulkan (experimental)" : "OpenGL ES") + "  \u2192 cambiar",
+                "Guardar log", "Importar ISO", "Borrar datos", "Cerrar el juego"};
+        new AlertDialog.Builder(this).setTitle("DragonLR").setItems(items, (d, which) -> {
+            if (which == 0) {
+                prefs.edit().putString("presenter", vulkan ? "gles" : "vulkan").apply();
+                AppLog.log("settings", "presenter -> " + (vulkan ? "gles" : "vulkan"));
+                Toast.makeText(this, "Renderizador cambiado. Se cierra la app: vuelve a abrirla.", Toast.LENGTH_LONG).show();
+                finish();
+            } else if (which == 1) saveLogCopy();
+            else if (which == 2) chooseIso();
+            else if (which == 3) confirmDeleteData();
+            else finish();
+        }).setNegativeButton("Cancelar", null).show();
     }
 
     private void copyBundledSupportAssets() {

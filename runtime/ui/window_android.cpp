@@ -1,4 +1,6 @@
 #include "psp.h"
+#include "ui/vk_present.h"
+#include <cstdlib>
 
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
@@ -34,6 +36,8 @@ EGLContext context = EGL_NO_CONTEXT;
 EGLConfig egl_config = nullptr;
 std::atomic<unsigned> window_gen{0};   // bumped whenever Java hands us a different (or no) Surface
 unsigned egl_gen = 0;                  // generation the current EGLSurface was made for
+bool use_vk=false;                     // Vulkan presenter instead of EGL/GLES (opt-in, TTT_PRESENTER=vulkan)
+unsigned vk_gen=0;
 std::atomic<bool> g_paused{false};     // the game waits at the next frame boundary while the app has no Surface
 GLuint triangle_program = 0, texture_program = 0;
 GLuint triangle_vao = 0, triangle_vbo = 0;
@@ -292,6 +296,23 @@ bool psp_window_init(int) {
         window=native_window;
         ANativeWindow_acquire(window);
     }
+    const char* want=getenv("TTT_PRESENTER");
+    if(want&&!strcmp(want,"vulkan")){
+        if(vkp::init(window)){
+            use_vk=true;
+            vk_gen=window_gen.load(std::memory_order_acquire);
+            view_width=(int)vkp::S.ext.width; view_height=(int)vkp::S.ext.height;
+            {
+                std::lock_guard<std::mutex> lock(info_mutex);
+                renderer_info=std::string("DragonLR · Android Vulkan\nGPU: ")+vkp::S.gpu;
+            }
+            ANativeWindow_release(window);
+            abierta=true;
+            return true;
+        }
+        vkp::log("no disponible: se usa OpenGL ES");
+        vkp::shutdown();
+    }
     ANativeWindow_setBuffersGeometry(window,0,0,WINDOW_FORMAT_RGBA_8888);
     bool ok=create_egl(window);
     ANativeWindow_release(window);
@@ -299,7 +320,7 @@ bool psp_window_init(int) {
     abierta=true;
     return true;
 }
-void psp_android_shutdown(){ destroy_egl(); abierta=false; }
+void psp_android_shutdown(){ if(use_vk){ vkp::shutdown(); use_vk=false; } destroy_egl(); abierta=false; }
 void psp_link_queue(const char*) {}
 void psp_window_wait(volatile bool* done){
     while(done&&!*done&&abierta) std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -311,6 +332,25 @@ int psp_window_canvas_height();
 void psp_window_paint(){
     // paused: the whole game (one scheduler thread) waits here, at a frame boundary, until the app has a Surface again
     while(g_paused.load(std::memory_order_acquire)&&abierta) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if(use_vk){
+        const unsigned gen=window_gen.load(std::memory_order_acquire);
+        bool again=false;
+        if(gen!=vk_gen){
+            vk_gen=gen;
+            ANativeWindow* w=nullptr;
+            { std::lock_guard<std::mutex> lock(surface_mutex); w=native_window; if(w) ANativeWindow_acquire(w); }
+            if(w){ vkp::set_window(w); ANativeWindow_release(w); again=true; }
+            else vkp::set_window(nullptr);
+        }
+        if(vkp::S.ext.width>0){ view_width=(int)vkp::S.ext.width; view_height=(int)vkp::S.ext.height; }
+        const bool has=frame_ready.exchange(false,std::memory_order_acq_rel);
+        if(has){
+            const int width=psp_window_canvas_width(), height=psp_window_canvas_height();
+            const uint32_t* source=psp_window_pixels();
+            if(source&&width>0&&height>0) vkp::present(source,width,height);
+        }else if(again||vkp::S.needSwapchain) vkp::present(nullptr,0,0);
+        return;
+    }
     if(!refresh_surface()) return;
     if(display==EGL_NO_DISPLAY||surface==EGL_NO_SURFACE) return;
     glViewport(0,0,view_width,view_height);
