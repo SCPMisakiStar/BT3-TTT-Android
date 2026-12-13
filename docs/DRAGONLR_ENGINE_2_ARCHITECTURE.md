@@ -57,4 +57,4 @@ Each stage is reported as: compiled / tested in CI / tested on device.
 | `.github/workflows/native-private-build.yml` | downloads ISO + EBOOT from a private release | private data in CI | keep private, never on public branches |
 | `runtime/disc/*` | HLE disc layer, reads extracted `game/` and `assets/` | extracted tree | read through `vfs::IsoVolume` plus a cache dir for converted data |
 
-Conclusion: on `feature/android-engine-v2` the generic engine has no compile-time dependency on the executable, but it does not run a game yet: execution still needs the on-device translator (stage 4).
+Conclusion: the branch still carries every dependency in the table (it was cut from `android-ttt`). Only the VFS and the executable detector are new and independent of it. Removing the rest requires the on-device translator (stage 4); until then the private test build is the only way to run the game.
